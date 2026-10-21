@@ -1,0 +1,24 @@
+# Validation record
+
+Initial development validation: 2026-10-22 (Asia/Seoul).
+
+## Executed checks
+
+- 30 Python tests passed using Python 3.14 and FFmpeg/ffprobe 7.0 arm64 on Mac mini M4, 24 GB memory.
+- Engine tests use temporary synthetic video. They cover 105-file MKV/MP4 scanning, x265 encode, explicit merge approval, Unicode/quoted paths, stream incompatibility, normalized mixed FPS/audio/SAR/container merge, multiple audio/subtitle preservation, output collision, free-space checks, input mutation detection, corrupt/truncated outputs and stop/restart recovery.
+- Independent verifier tests cover output/encoder-queue preservation, changed size, hash mismatch, incomplete-job rejection and decode errors.
+- 8 JavaScript selection tests passed: untested/interrupted-only filtering, explicit passed/failed selection, active/incomplete exclusion, duplicates and empty cases.
+- Live HTTP checks covered token protection, allowed state access, foreign Origin rejection, stop, removal endpoint and duplicate-instance locking.
+- Dashboard workflows were checked manually: individual/merge modes and output counts, previews, manual merge approval, queue removal, selective rechecks and selected-duration totals.
+
+## Hardware observations
+
+Mac mini M4 VideoToolbox HEVC succeeded with software fallback disabled. A synthetic 1080p30 20-second excerpt took about 3.42 seconds to encode and 2.24 seconds to validate. x265 medium (4-worker pool), CRF 26 took about 50.65 seconds to encode and 2.22 seconds to validate. These are short synthetic measurements, not a throughput guarantee.
+
+A separate short test using copied excerpts from four locally authorized inputs confirmed normalized merging of approximately 23.976 fps mono MKV and 24 fps stereo MP4 with differing SAR metadata. The merged output passed full decode validation. No private media, filenames, paths, hashes or screenshots are included in this repository.
+
+## Limits
+
+A full library of thousands of recordings has not been processed as an endurance test. Windows UHD 630 QSV and GTX 1050 NVENC have not been validated on physical Windows devices. exFAT/NAS publication is unsupported where hardlinks are unavailable. HDR/10-bit input is rejected. Browser UI checks are manual, not an automated end-to-end suite.
+
+Re-run the documented tests on your machine. Generated local test results are intentionally ignored by Git.

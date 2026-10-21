@@ -1,0 +1,16 @@
+const assert=require('node:assert/strict');const fs=require('node:fs');const path=require('node:path');const vm=require('node:vm');
+const html=fs.readFileSync(path.join(__dirname,'../dashboard.html'),'utf8');
+const code=html.slice(html.indexOf('function verificationCandidates('),html.indexOf('function verificationLabel('));
+const pick=vm.runInNewContext('('+code.trim()+')');
+const jobs=['new','passed','failed','interrupted','running','pending'].map(id=>({id,status:'done'})).concat([{id:'encoding',status:'encoding'}]);
+const checks=['passed','failed','interrupted','running','pending'].map(id=>({id,status:id}));
+const ids=(scope,selected=[])=>pick(jobs,checks,scope,selected).map(x=>x.id).join(',');
+assert.equal(ids('unchecked'),'new,interrupted');
+assert.equal(ids('selected',['passed','failed']),'passed,failed');
+assert.equal(ids('selected',['running','pending','encoding']),'');
+assert.equal(ids('all'),'new,passed,failed,interrupted');
+assert.equal(ids('selected',[]),'');
+assert.equal(ids('selected',['missing','new','new']),'new');
+assert.equal(pick([{id:'passed',status:'done'}],checks,'unchecked').length,0);
+assert.equal(pick([],checks,'all').length,0);
+console.log('8 PASS: untested/interrupted only; selected passed/failed allowed; active/incomplete excluded; no duplicates; empty cases.');

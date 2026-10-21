@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Loopback-only dashboard; no external dependencies, no cloud or uploads."""
+import argparse, json, secrets, signal, threading, webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse, parse_qs
+from engine import Engine
+
+
+def serve(engine, host='127.0.0.1', port=0, browser=True):
+    token = __import__('os').environ.get('LECTURE_SAFE_SESSION_TOKEN') or secrets.token_urlsafe(32)
+    busy = threading.Lock()
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self,*args): pass
+        def send(self,data,status=200,mime='application/json'):
+            if not isinstance(data,bytes): data=json.dumps(data,ensure_ascii=False).encode()
+            self.send_response(status); self.send_header('Content-Type',mime); self.send_header('Content-Length',str(len(data)))
+            self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('X-Frame-Options','DENY')
+            self.end_headers(); self.wfile.write(data)
+        def authorized(self):
+            return self.headers.get('Host')==f'{host}:{self.server.server_port}' and (self.headers.get('X-Token')==token or parse_qs(urlparse(self.path).query).get('token')==[token])
+        def do_GET(self):
+            if not self.authorized(): return self.send({'error':'접근 거부'},403)
+            path=urlparse(self.path).path
+            if path=='/': return self.send(Path(__file__).with_name('dashboard.html').read_bytes().replace(b'__TOKEN__',token.encode()),mime='text/html; charset=utf-8')
+            if path=='/state': return self.send(engine.snapshot())
+            if path=='/report': return self.send(engine.report().read_bytes(),mime='text/csv; charset=utf-8')
+            if path.startswith('/frame/'):
+                name=path.removeprefix('/frame/')
+                if not __import__('re').fullmatch(r'[a-f0-9]{12}-(source|result)\.png',name): return self.send({},404)
+                p=engine.root/name
+                if p.exists(): return self.send(p.read_bytes(),mime='image/png')
+            return self.send({},404)
+        def do_POST(self):
+            if not self.authorized(): return self.send({'error':'접근 거부'},403)
+            origin=self.headers.get('Origin')
+            if origin and origin!=f'http://{host}:{self.server.server_port}': return self.send({},403)
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<length<1000000: raise ValueError('요청 크기 초과')
+                data=json.loads(self.rfile.read(length))
+                path=urlparse(self.path).path
+                if path=='/stop': engine.halt(); return self.send({'ok':True})
+                if path=='/start':
+                    if busy.locked(): raise ValueError('분석/도구 확인 중입니다.')
+                    engine.start(); return self.send({'ok':True})
+                if path=='/remove': return self.send(engine.remove(jid=data.get('id'),pending_only=data.get('pending_only') is True))
+                if path=='/retry': engine.retry(data['id']); return self.send({'ok':True})
+                if path=='/enqueue':
+                    if busy.locked(): raise ValueError('분석 중입니다.')
+                    return self.send(engine.enqueue(**data))
+                if path in ('/scan','/capabilities'):
+                    if engine.snapshot()['running'] or not busy.acquire(blocking=False): raise ValueError('다른 작업이 진행 중입니다.')
+                    def run():
+                        try:
+                            if path=='/scan': engine.scan(data['folder'])
+                            else: engine.message='빌드에 포함된 인코더 (장치 사용 가능 여부는 미리보기로 확인): '+', '.join(engine.capabilities())
+                        except Exception as e: engine.message='실패: '+str(e)
+                        finally: busy.release()
+                    threading.Thread(target=run,daemon=True).start(); return self.send({'ok':True})
+                if path=='/open':
+                    import os, subprocess, sys
+                    j=next(j for j in engine.jobs if j['id']==data['id'])
+                    target=j['sources'][0]['path'] if data.get('source') else j['output']
+                    if not data.get('source') and j['status']!='done': raise ValueError('검증 완료 후 열 수 있습니다.')
+                    if sys.platform=='win32': os.startfile(target)
+                    else: subprocess.Popen(['open' if sys.platform=='darwin' else 'xdg-open',target])
+                    return self.send({'ok':True})
+                raise ValueError('알 수 없는 작업')
+            except Exception as e: self.send({'error':str(e)},400)
+    server=ThreadingHTTPServer((host,port),Handler)
+    from verifier import Verifier, serve_verifier
+    verifier=None
+    try:
+        import urllib.request
+        request=urllib.request.Request(f'http://{host}:{server.server_port+1}/state',headers={'X-Token':token})
+        with urllib.request.urlopen(request,timeout=2) as response: json.load(response)
+    except Exception:
+        verifier=Verifier(engine.root/'rechecks',f'http://{host}:{server.server_port}',token,engine.ffmpeg,engine.ffprobe)
+        threading.Thread(target=serve_verifier,args=(verifier,server.server_port+1),daemon=True).start()
+    url=f'http://{host}:{server.server_port}/?token={token}'
+    print('Lecture Safe 실행:',url,flush=True)
+    if browser: webbrowser.open(url)
+    try: server.serve_forever(poll_interval=0.2)
+    finally:
+        engine.halt()
+        if verifier: verifier.engine.halt()
+        if engine.worker: engine.worker.join(timeout=15)
+        server.server_close()
+
+def instance_guard(state):
+    Path(state).mkdir(parents=True,exist_ok=True)
+    guard=(Path(state)/'app.lock').open('a+b')
+    if __import__('os').name == 'nt':
+        import msvcrt
+        guard.seek(0); guard.write(b'0'); guard.flush(); guard.seek(0)
+        msvcrt.locking(guard.fileno(),msvcrt.LK_NBLCK,1)
+    else:
+        import fcntl
+        fcntl.flock(guard,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    return guard
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser(description='OBS Lecture Safe 로컬 대시보드')
+    p.add_argument('--state',default=str(Path(__file__).parent/'state'))
+    p.add_argument('--ffmpeg'); p.add_argument('--ffprobe'); p.add_argument('--port',type=int,default=0); p.add_argument('--no-browser',action='store_true')
+    a=p.parse_args()
+    try:
+        guard=instance_guard(a.state)
+        serve(Engine(a.state,a.ffmpeg,a.ffprobe),port=a.port,browser=not a.no_browser)
+    except KeyboardInterrupt: pass

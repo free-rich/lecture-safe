@@ -1,0 +1,40 @@
+# Local runtime state and credentials
+state/
+rechecks/
+work/
+.env
+.env.*
+!.env.example
+*.log
+*.lock
+*.partial
+*.segments/
+*.ffconcat
+*.csv
+checks.json
+queue.json
+# Video, generated previews and machine-specific evidence
+*.mkv
+*.mp4
+*.mov
+*.avi
+*.webm
+*.png
+*.jpg
+*.jpeg
+*.zip
+benchmark-results.json
+merge-smoke-result.json
+evidence/
+*-results.txt
+# Python and editor caches
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+.DS_Store
+.idea/
+.vscode/

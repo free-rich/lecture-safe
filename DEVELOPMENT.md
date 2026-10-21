@@ -1,0 +1,84 @@
+# Development and handoff
+
+## Open in Codex, Claude Code or another editor
+
+Clone the repository, open its root directory, and ask the coding agent to read AGENTS.md and this document before working. The complete application lives in this repository; the original chat is not required.
+
+```sh
+git clone https://github.com/free-rich/lecture-safe.git
+cd lecture-safe
+git switch -c feature/describe-the-change
+python3 launch.py
+```
+
+Private repository access requires your own authorized GitHub account. Use the normal GitHub login or SSH setup on the new machine; never put access tokens in project files. Install Python and FFmpeg/ffprobe using README.md. No Python runtime packages are required.
+
+## Files
+
+| File | Responsibility |
+|---|---|
+| engine.py | Metadata scan, split candidates, ordered/manual queue, FFmpeg encoding, normalized merge, disk checks, stop/restart and full validation |
+| app.py | Token-protected loopback HTTP dashboard/API, process lock, verifier startup |
+| dashboard.html | Korean UI, individual vs merge modes, preview selection, selected duration totals, queue and selective rechecks |
+| verifier.py | Independent read-only rechecks and hash history, separate worker/state, HTTP on main port + 1 |
+| launch.py | FFmpeg discovery and portable Python launcher |
+| tests/test_engine.py | Synthetic FFmpeg integration and safety checks |
+| tests/test_verifier.py | Independent recheck state and failure handling |
+| tests/test_verify_selection.cjs | Browser selection eligibility logic |
+
+## Important runtime behavior
+
+- Encoder queue: state/queue.json, per-job logs and results.csv. Engine initialization recovers in-flight jobs; do not point a second Engine at live state.
+- Rechecks: state/rechecks/checks.json, independent worker, logs and SHA-256 history.
+- Current input catalog and selection are not persisted on the server; re-scan after a backend restart.
+- Stop/resume restarts the current video or merge job from the beginning; completed jobs are skipped.
+- The encoder processes a snapshot of the queue when Start is clicked. Jobs appended during a run require another Start after it finishes.
+- Normal merge uses FFmpeg concat only when stream signatures match. Explicit normalized merge encodes each input to common FPS/SAR, SDR BT.709 and AAC 48 kHz stereo, then concatenates without an extra video encode. Full output validation follows.
+- Normalization supports equal-resolution 8-bit SDR with exactly one video and one audio stream. Do not relax track checks by silently dropping streams.
+- Final publication uses an exclusive hardlink. APFS/HFS+/NTFS are supported targets; exFAT/FAT and some network filesystems may fail. Partials remain on failures.
+- Selective recheck eligibility is calculated by dashboard.html and submitted through the existing single-job /start endpoint. “Unchecked” means no additional recheck history or interrupted, not “no automatic post-encode validation”.
+- A completed decode is not proof of lecture continuity, subjective readability or source completeness. Preserve human merge approval and preview comparisons.
+
+## Tests
+
+```sh
+python3 -m unittest discover -s tests -v
+node tests/test_verify_selection.cjs
+```
+
+FFmpeg must include libx264, libx265 and AAC for integration tests. Override tool paths using FFMPEG and FFPROBE. Node is needed only for the JavaScript test, not for running the app.
+
+For a syntax check of the inline dashboard script:
+
+```sh
+python3 -c "from pathlib import Path; s=Path('dashboard.html').read_text(); Path('/tmp/lecture-safe-dashboard.js').write_text(s.split('<script>')[1].split('</script>')[0])"
+node --check /tmp/lecture-safe-dashboard.js
+```
+
+Use temporary synthetic fixtures. macOS VideoToolbox and Windows QSV/NVENC availability must be confirmed on actual hardware with a short preview; an encoder listed by FFmpeg is not sufficient.
+
+## Maintainability and remaining work
+
+- Add input-catalog/form restoration without restoring stale merge approvals.
+- Improve aggregate progress across per-file normalization, final merge and full decode stages.
+- Consider persistent queue scheduling for jobs added during a run.
+- Add durable cancellation/removal history, and review interrupted publication recovery.
+- Test UHD 630 QuickSync and GTX 1050 NVENC on physical Windows devices.
+- Consider a safe publication strategy for filesystems without hardlinks.
+- Add automated browser workflow checks; the present UI was checked manually.
+
+These are follow-up ideas, not permission to change active jobs or expand scope without the user requesting the change.
+
+## Git workflow
+
+```sh
+git status
+git switch -c fix/describe-the-fix
+# edit and test
+git diff
+git add <specific-files>
+git commit -m "Describe the resulting behavior"
+git push -u origin HEAD
+```
+
+Open a pull request for review when requested. Keep the default branch runnable. Review staged files for local paths, session tokens, media and generated artifacts before every push.

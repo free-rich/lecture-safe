@@ -1,0 +1,143 @@
+import hashlib, json, os, shutil, subprocess, sys, tempfile, time, unittest
+from pathlib import Path
+from unittest.mock import patch
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from engine import Engine
+
+FF=os.environ.get('FFMPEG','ffmpeg'); FP=os.environ.get('FFPROBE','ffprobe')
+class Safety(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp=tempfile.TemporaryDirectory(); cls.base=Path(cls.tmp.name)
+        cls.source=cls.base/'original'; cls.source.mkdir()
+        cls.a=cls.source/"강의 ' test_part01.mkv"; cls.b=cls.source/"강의 ' test_part02.mkv"
+        subprocess.run([FF,'-v','error','-f','lavfi','-i','testsrc2=size=320x180:rate=24','-f','lavfi','-i','sine=frequency=440:sample_rate=48000','-t','4','-c:v','libx264','-g','24','-pix_fmt','yuv420p','-c:a','aac',str(cls.a)],check=True)
+        shutil.copyfile(cls.a,cls.b)
+        cls.hashes={str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in [cls.a,cls.b]}
+    @classmethod
+    def tearDownClass(cls):
+        for p,h in cls.hashes.items(): assert hashlib.sha256(Path(p).read_bytes()).hexdigest()==h
+        cls.tmp.cleanup()
+    def setUp(self):
+        self.area=self.base/('case-'+self._testMethodName); self.area.mkdir()
+        self.e=Engine(self.area/'state',FF,FP); self.e.scan(self.source)
+        self.out=self.area/'out'; self.out.mkdir()
+    def add(self,**kw):
+        return self.e.enqueue([str(self.a)],self.out,encoder='libx265',**kw)
+    def run_jobs(self):
+        self.e.start(); self.e.worker.join(90); self.assertFalse(self.e.worker.is_alive())
+    def test_scan_and_candidate(self):
+        self.assertEqual(len(self.e.catalog),2); self.assertEqual(self.e.candidates[0]['sequence'],[1,2]); self.assertTrue(self.e.candidates[0]['consecutive'])
+    def test_output_and_state_separation(self):
+        for out in (self.source,self.source/'out',self.source.parent):
+            with self.assertRaises(ValueError): self.e.enqueue([str(self.a)],out)
+        with self.assertRaises(ValueError): self.e.scan(self.area)
+    def test_explicit_merge_approval(self):
+        with self.assertRaises(ValueError): self.e.enqueue([str(self.a),str(self.b)],self.out)
+    def test_full_x265_and_report(self):
+        j=self.add(); self.run_jobs(); self.assertEqual(j['status'],'done',j)
+        self.assertEqual(j['verified'],'duration+streams+full_decode'); self.assertTrue(self.e.report().exists())
+        self.assertEqual(Engine(self.e.root,FF,FP).jobs[0]['status'],'done')
+    def test_concat_quoted_unicode(self):
+        j=self.e.enqueue([str(self.a),str(self.b)],self.out,encoder='libx265',approved=True)
+        self.run_jobs(); self.assertEqual(j['status'],'done',j); self.assertAlmostEqual(j['result_duration'],8.042,delta=0.4)
+    def test_preview_compare_estimate(self):
+        j=self.add(sample=[1,2]); self.run_jobs(); self.assertEqual(j['status'],'done',j)
+        self.assertNotIn('comparison_error',j,j); self.assertTrue(0<j['ssim']<=1)
+        self.assertTrue((self.e.root/(j['id']+'-source.png')).exists()); self.assertTrue(self.e.snapshot()['estimates'])
+    def test_space_guard(self):
+        with patch('engine.shutil.disk_usage',return_value=type('Space',(),{'free':1})()):
+            with self.assertRaisesRegex(ValueError,'공간 부족'): self.add()
+    def test_source_modified_rejected(self):
+        c=self.source/'change.mkv'; shutil.copy(self.a,c)
+        try:
+            self.e.scan(self.source); j=self.e.enqueue([str(c)],self.out,encoder='libx265'); c.write_bytes(b'changed')
+            self.run_jobs(); self.assertEqual(j['status'],'failed'); self.assertIn('원본',j['error'])
+        finally: c.unlink()
+    def test_existing_output_never_overwritten(self):
+        j=self.add(); target=Path(j['output']); target.write_bytes(b'keep')
+        self.run_jobs(); self.assertEqual(j['status'],'failed'); self.assertEqual(target.read_bytes(),b'keep')
+    def test_incompatible_merge(self):
+        row=self.e.probe(self.b); row['streams'][0]['width']=999
+        with patch.object(self.e,'probe',side_effect=[self.e.probe(self.a),row]):
+            with self.assertRaisesRegex(ValueError,'스트림'): self.e.enqueue([str(self.a),str(self.b)],self.out,approved=True)
+    def test_bad_sample(self):
+        for sample in ([0,999],[float('nan'),2],[-1,1]):
+            with self.assertRaises(ValueError): self.add(sample=sample)
+    def test_corrupt_input(self):
+        c=self.source/'bad.mp4'; c.write_bytes(b'bad')
+        try:
+            self.e.scan(self.source); self.assertTrue(next(r for r in self.e.catalog if r['path']==str(c.resolve()))['error'])
+        finally: c.unlink()
+    def test_interrupted_state_restored(self):
+        j=self.add(); j['status']='encoding'; self.e.save()
+        e=Engine(self.e.root,FF,FP); self.assertEqual(e.jobs[0]['status'],'interrupted'); e.start(); e.worker.join(90); self.assertEqual(e.jobs[0]['status'],'done')
+    def test_stop_resume(self):
+        j=self.add(); original=self.e.command
+        def slow(job,part): return original(job,part)[:1]+['-re']+original(job,part)[1:]
+        with patch.object(self.e,'command',side_effect=slow):
+            self.e.start(); time.sleep(.5); self.e.halt(); self.e.worker.join(15)
+        self.assertEqual(j['status'],'interrupted',j); self.assertFalse(Path(j['output']).exists())
+        self.run_jobs(); self.assertEqual(j['status'],'done',j)
+    def test_wrong_duration_validation(self):
+        j=self.add(); j['duration']=400
+        with self.assertRaisesRegex(ValueError,'길이'): self.e.validate(j,self.a,self.e.root/'check.log')
+    def test_105_files_and_mp4(self):
+        folder=self.area/'many'; folder.mkdir()
+        for i in range(104): shutil.copyfile(self.a,folder/f'lecture_{i:03d}.mkv')
+        mp4=folder/'lecture_104.mp4'
+        subprocess.run([FF,'-v','error','-i',str(self.a),'-c','copy',str(mp4)],check=True)
+        self.e.scan(folder); self.assertEqual(len(self.e.catalog),105); self.assertTrue(all('error' not in r for r in self.e.catalog))
+        j=self.e.enqueue([str(mp4)],self.out,encoder='libx265'); self.run_jobs(); self.assertEqual(j['status'],'done',j)
+    def test_two_audio_tracks_subtitle(self):
+        srt=self.area/'captions.srt'; srt.write_text('1\n00:00:00,000 --> 00:00:02,000\nLecture test\n')
+        folder=self.area/'multi'; folder.mkdir(); video=folder/'multi.mkv'
+        subprocess.run([FF,'-v','error','-i',str(self.a),'-i',str(srt),'-map','0:v','-map','0:a','-map','0:a','-map','1:s','-c','copy',str(video)],check=True)
+        self.e.scan(folder); j=self.e.enqueue([str(video)],self.out,encoder='libx265'); self.run_jobs()
+        self.assertEqual(j['status'],'done',j); self.assertEqual(len(self.e.probe(j['output'])['streams']),4)
+    def test_truncated_output_rejected(self):
+        j=self.add(); self.run_jobs(); self.assertEqual(j['status'],'done',j)
+        target=Path(j['output']); data=target.read_bytes(); target.write_bytes(data[:len(data)//2])
+        with self.assertRaises((ValueError,RuntimeError)): self.e.validate(j,target,self.e.root/'truncated.log')
+
+    def test_changed_since_scan_rejected(self):
+        folder=self.area/'changed'; folder.mkdir(); c=folder/'changed.mkv'; shutil.copy(self.a,c)
+        self.e.scan(folder); c.write_bytes(b'not the reviewed video')
+        with self.assertRaises(ValueError): self.e.enqueue([str(c)],self.out,encoder='libx265')
+
+    def test_remove_preserves_files_and_persists(self):
+        j=self.add(); result=Path(j['output']); result.write_bytes(b'preserve result')
+        part=Path(j['output']+'.partial'); part.write_bytes(b'preserve partial')
+        self.e.remove(j['id'])
+        self.assertEqual(self.e.jobs,[]); self.assertEqual(Engine(self.e.root,FF,FP).jobs,[])
+        self.assertEqual(result.read_bytes(),b'preserve result'); self.assertEqual(part.read_bytes(),b'preserve partial')
+        self.assertTrue(self.a.exists()); self.assertNotIn(j['id'],self.e.report().read_text(encoding='utf-8-sig'))
+    def test_remove_pending_only_keeps_completed_and_failed(self):
+        a=self.add(); b=self.add(); c=self.add(); a['status']='done'; b['status']='failed'
+        self.assertEqual(self.e.remove(pending_only=True)['removed'],1)
+        self.assertEqual([j['id'] for j in self.e.jobs],[a['id'],b['id']])
+    def test_remove_blocked_while_worker_active(self):
+        j=self.add()
+        with patch.object(self.e,'worker') as worker:
+            worker.is_alive.return_value=True
+            with self.assertRaises(ValueError): self.e.remove(j['id'])
+        self.assertEqual(len(self.e.jobs),1)
+
+    def test_normalized_mixed_fps_audio_containers(self):
+        folder=self.area/'mixed';folder.mkdir();a=folder/'first.mkv';shutil.copy(self.a,a)
+        b=folder/'last.mp4'
+        subprocess.run([FF,'-v','error','-f','lavfi','-i','testsrc2=size=320x180:rate=30000/1001','-f','lavfi','-i','sine=sample_rate=44100','-t','3','-vf','setsar=0','-c:v','libx264','-c:a','aac','-ac','2',str(b)],check=True)
+        self.e.scan(folder)
+        with self.assertRaisesRegex(ValueError,'형식을 맞춰 병합'):self.e.enqueue([str(a),str(b)],self.out,encoder='libx265',approved=True)
+        j=self.e.enqueue([str(a),str(b)],self.out,encoder='libx265',approved=True,normalize=True)
+        self.run_jobs();self.assertEqual(j['status'],'done',j)
+        streams=self.e.probe(j['output'])['streams'];self.assertEqual(streams[1]['channels'],2);self.assertEqual(streams[1]['sample_rate'],'48000')
+        self.assertAlmostEqual(j['result_duration'],7,delta=1);self.assertFalse(Path(j['output']+'.segments').exists())
+    def test_normalize_requires_multiple_approved_sources(self):
+        with self.assertRaises(ValueError):self.e.enqueue([str(self.a)],self.out,encoder='libx265',normalize=True)
+        with self.assertRaises(ValueError):self.e.enqueue([str(self.a),str(self.b)],self.out,encoder='libx265',normalize=True)
+
+    def test_duplicate_source(self):
+        with self.assertRaises(ValueError): self.e.enqueue([str(self.a),str(self.a)],self.out,approved=True)
+
+if __name__=='__main__': unittest.main(verbosity=2)

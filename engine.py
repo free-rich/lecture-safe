@@ -1,0 +1,350 @@
+"""Lecture Safe: immutable-source, single-worker FFmpeg job engine (Python 3.10+)."""
+from __future__ import annotations
+import csv, hashlib, json, math, os, re, shutil, subprocess, threading, time, uuid
+from pathlib import Path
+
+ENCODERS = ('hevc_videotoolbox', 'libx265', 'hevc_qsv', 'hevc_nvenc')
+class Stopped(Exception): pass
+
+def atomic_json(path, value):
+    tmp = path.with_suffix('.tmp')
+    with tmp.open('w', encoding='utf-8') as f:
+        json.dump(value, f, ensure_ascii=False, indent=2); f.flush(); os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+def fingerprint(path):
+    s = Path(path).stat()
+    return {'size': s.st_size, 'mtime_ns': s.st_mtime_ns}
+
+def natural(value):
+    return [int(x) if x.isdigit() else x.casefold() for x in re.split(r'(\d+)', str(value))]
+
+class Engine:
+    def __init__(self, state, ffmpeg=None, ffprobe=None):
+        self.root = Path(state).resolve(); self.root.mkdir(parents=True, exist_ok=True)
+        self.ffmpeg = ffmpeg or os.environ.get('FFMPEG', 'ffmpeg')
+        self.ffprobe = ffprobe or os.environ.get('FFPROBE', 'ffprobe')
+        self.lock = threading.RLock(); self.stop = threading.Event(); self.worker = None
+        self.proc = None; self.progress = {}; self.message = ''; self.catalog = []; self.candidates = []
+        self.db = self.root / 'queue.json'
+        self.jobs = json.loads(self.db.read_text()) if self.db.exists() else []
+        for j in self.jobs:
+            if j['status'] in ('encoding', 'validating'): j['status'] = 'interrupted'
+        self.save()
+
+    def save(self):
+        with self.lock: atomic_json(self.db, self.jobs)
+
+    def probe(self, path):
+        p = subprocess.run([self.ffprobe, '-v', 'error', '-show_format', '-show_streams', '-show_data_hash', 'sha256', '-of', 'json', str(path)], capture_output=True, text=True, timeout=120)
+        if p.returncode: raise ValueError(p.stderr[-3000:])
+        d = json.loads(p.stdout)
+        duration = float(d.get('format', {}).get('duration', 0))
+        if not math.isfinite(duration) or duration <= 0: raise ValueError('유효한 전체 길이가 없습니다.')
+        if not any(s['codec_type'] == 'video' and not s.get('disposition', {}).get('attached_pic') for s in d['streams']): raise ValueError('영상 스트림이 없습니다.')
+        return {'path': str(Path(path).resolve()), 'duration': duration, 'streams': d['streams'], **fingerprint(path)}
+
+    def capabilities(self):
+        p = subprocess.run([self.ffmpeg, '-hide_banner', '-encoders'], capture_output=True, text=True, timeout=20)
+        if p.returncode: raise ValueError(p.stderr)
+        return [e for e in ENCODERS if re.search(r'\b'+e+r'\b', p.stdout)]
+
+    def scan(self, folder):
+        if not str(folder).strip(): raise ValueError('입력 폴더를 지정하세요.')
+        folder = Path(folder).expanduser().resolve(strict=True)
+        if not folder.is_dir(): raise ValueError('입력 폴더를 지정하세요.')
+        if self.root == folder or self.root.is_relative_to(folder) or folder.is_relative_to(self.root): raise ValueError('작업 상태 폴더와 입력 폴더도 분리해야 합니다.')
+        rows = []
+        for p in sorted(folder.rglob('*'), key=natural):
+            if p.suffix.lower() not in ('.mp4', '.mkv') or not p.is_file(): continue
+            try: rows.append(self.probe(p))
+            except Exception as e: rows.append({'path': str(p), 'error': str(e)})
+            self.message = f'분석 {len(rows)}개: {p.name}'
+        groups = {}
+        for r in rows:
+            if 'error' in r: continue
+            p = Path(r['path'])
+            m = re.match(r'^(.*?)(?:[ _.-](?:part|split|segment)?[ _.-]*)(\d+)$', p.stem, re.I)
+            if m: groups.setdefault((str(p.parent), m[1]), []).append((int(m[2]), r))
+        candidates = []
+        for (_, name), parts in groups.items():
+            if len(parts) < 2: continue
+            parts.sort(key=lambda x:x[0]); nums = [n for n, r in parts]
+            candidates.append({'name':name, 'paths':[r['path'] for n,r in parts], 'sequence':nums,
+                'consecutive':len(set(nums)) == len(nums) and nums == list(range(nums[0],nums[0]+len(nums))),
+                'near_2048mb': [abs(r['size']-2048*1024**2) < 64*1024**2 for n,r in parts[:-1]],
+                'warning':'파일명/크기는 단서일 뿐입니다. 실제 강의 연속성과 누락 여부를 직접 확인하세요.'})
+        with self.lock:
+            self.input_root = folder; self.catalog = rows; self.candidates = candidates
+        self.message = f'분석 완료: {len(rows)}개'
+        return rows
+
+    @staticmethod
+    def signature(row):
+        keys = ('codec_type','codec_name','profile','width','height','pix_fmt','r_frame_rate','time_base','sample_rate','channels','channel_layout','extradata_hash')
+        return [tuple(s.get(k) for k in keys) for s in row['streams']]
+
+    def enqueue(self, paths, output, encoder='hevc_videotoolbox', bitrate=2500, crf=26, approved=False, sample=None, normalize=False):
+        with self.lock:
+            if encoder not in ENCODERS: raise ValueError('지원하지 않는 인코더')
+            bitrate = int(bitrate); crf = int(crf)
+            if not 100 <= bitrate <= 100000 or not 0 <= crf <= 51: raise ValueError('비트레이트 100–100000 kbps, CRF 0–51')
+            if not paths or len(paths) != len(set(paths)): raise ValueError('빈 목록 또는 중복 파일')
+            if len(paths)>1 and approved is not True: raise ValueError('순서를 확인하고 병합을 수동 승인해야 합니다.')
+            if not str(output).strip(): raise ValueError('출력 폴더를 지정하세요.')
+            out = Path(output).expanduser().resolve(); inp = getattr(self, 'input_root', None)
+            if inp is None: raise ValueError('먼저 입력 폴더를 분석하세요.')
+            if out == inp or out.is_relative_to(inp) or inp.is_relative_to(out): raise ValueError('입력과 출력 폴더는 서로 포함되지 않는 별도 폴더여야 합니다.')
+            allowed = {r['path']:r for r in self.catalog if 'error' not in r}
+            resolved = [str(Path(p).resolve(strict=True)) for p in paths]
+            if any(p not in allowed for p in resolved): raise ValueError('분석한 파일만 추가할 수 있습니다.')
+            rows = [self.probe(p) for p in resolved]
+            if any(any(r[k] != allowed[r['path']][k] for k in ('size','mtime_ns')) for r in rows): raise ValueError('분석 이후 원본이 변경되었습니다. 다시 분석하세요.')
+            if any(any(c in p for c in '\n\r\x00') for p in resolved): raise ValueError('줄바꿈이 포함된 경로는 지원하지 않습니다.')
+            if len(rows)>1 and not normalize and any(self.signature(r) != self.signature(rows[0]) for r in rows[1:]): raise ValueError('스트림의 FPS·오디오 채널·코덱·시간기준이 다릅니다. 병합 설정에서 ‘형식을 맞춰 병합’을 선택하세요. 영상·오디오를 동일 형식으로 변환합니다.')
+            normalization = None
+            expected = None
+            if normalize:
+                if len(rows)<2 or sample: raise ValueError('형식 통일은 두 파일 이상의 전체 병합에만 적용합니다.')
+                from fractions import Fraction
+                first = next(s for s in rows[0]['streams'] if s['codec_type']=='video')
+                fps = str(Fraction(first.get('avg_frame_rate') or first['r_frame_rate']))
+                if not 0 < float(Fraction(fps)) <= 240: raise ValueError('유효한 프레임률이 필요합니다.')
+                for r in rows:
+                    if [s['codec_type'] for s in r['streams']] != ['video','audio']: raise ValueError('형식 통일 병합은 영상 1개 + 오디오 1개 구성만 지원합니다. 자막/추가 트랙은 별도 보존이 필요합니다.')
+                    v = r['streams'][0]
+                    if (v['width'],v['height']) != (first['width'],first['height']): raise ValueError('해상도가 다른 파일은 형식 통일 병합에서 지원하지 않습니다.')
+                sar=first.get('sample_aspect_ratio') or '1:1'
+                if sar in ('0:1','N/A'): sar='1:1'
+                normalization={'sar':sar.replace(':','/'),'fps':fps,'sample_rate':48000,'channels':2,'audio_codec':'aac'}
+                expected=json.loads(json.dumps(rows[0]))
+                expected['streams'][1].update(codec_name='aac',sample_rate='48000',channels=2,channel_layout='stereo')
+            if any(s['codec_type'] not in ('video','audio','subtitle','attachment') for s in rows[0]['streams']): raise ValueError('데이터 스트림은 지원하지 않습니다. 별도 보존이 필요합니다.')
+            if sum(s['codec_type']=='video' for s in rows[0]['streams']) != 1: raise ValueError('단일 영상 스트림만 지원합니다.')
+            if any(s.get('color_transfer') in ('smpte2084','arib-std-b67') or '10' in s.get('pix_fmt','') or '12' in s.get('pix_fmt','') for r in rows for s in r['streams'] if s['codec_type']=='video'): raise ValueError('HDR/10-bit 이상 영상은 현재 지원하지 않습니다. 원본을 보존하세요.')
+            duration = sum(r['duration'] for r in rows)
+            if sample:
+                if len(rows)!=1: raise ValueError('미리보기는 대표 파일 한 개를 선택하세요.')
+                start, length = map(float, sample)
+                if not all(map(math.isfinite,(start,length))) or start<0 or not 1<=length<=300 or start+length>duration: raise ValueError('미리보기 범위가 영상 길이를 벗어납니다 (1–300초).')
+                duration = length; sample = [start,length]
+            out.mkdir(parents=True, exist_ok=True)
+            jid = uuid.uuid4().hex[:12]
+            target = out / (Path(resolved[0]).stem + ('-preview-' if sample else '-hevc-') + jid + '.mkv')
+            j = {'id':jid,'input_root':str(inp),'sources':rows,'output':str(target),'encoder':encoder,'bitrate':bitrate,'crf':crf,'approved':approved,'normalization':normalization,'expected':expected,'sample':sample,'duration':duration,'status':'pending','created':time.time()}
+            space = self.check_space(j)
+            device = out.stat().st_dev
+            reserved = sum(self.estimate_bytes(k) for k in self.jobs if k['status'] in ('pending','interrupted','encoding','validating') and Path(k['output']).parent.exists() and Path(k['output']).parent.stat().st_dev == device)
+            if space['free'] < space['reserved_estimate'] + reserved: raise ValueError('동일 디스크의 전체 대기열을 위한 저장공간이 부족합니다.')
+            j['space_estimate'] = space
+            j['log'] = str(self.root/(jid+'.log'))
+            self.jobs.append(j); self.save(); return j
+
+    def estimate_bytes(self,j):
+        # CRF has no fixed bitrate: reserve twice source bytes, never promise compression.
+        factor = 2 if j.get('normalization') else 1
+        if j['encoder']=='libx265': return factor*max(64*1024**2,int(sum(r['size'] for r in j['sources']) * (j['duration']/sum(r['duration'] for r in j['sources'])) * 2))
+        audio = sum(float(s.get('bit_rate') or 256000) for s in j['sources'][0]['streams'] if s['codec_type']=='audio')
+        return factor*max(int(j['duration']*(j['bitrate']*1000+audio)/8*1.3), int(sum(r['size'] for r in j['sources'])*j['duration']/sum(r['duration'] for r in j['sources'])*2))
+
+    def check_space(self,j):
+        free = shutil.disk_usage(Path(j['output']).parent).free
+        need = self.estimate_bytes(j)+1024**3
+        if free < need: raise ValueError(f'공간 부족: 예상 {need/1024**3:.2f} GiB / 여유 {free/1024**3:.2f} GiB')
+        return {'free':free,'reserved_estimate':need}
+
+    def input_args(self,j):
+        if len(j['sources'])==1: return ['-i',j['sources'][0]['path']]
+        manifest = self.root/(j['id']+'.ffconcat')
+        text = 'ffconcat version 1.0\n'
+        for r in j['sources']:
+            escaped = r['path'].replace('\\','/').replace("'", "'\\''")
+            text += f"file '{escaped}'\nduration {r['duration']:.9f}\n"
+        manifest.write_text(text, encoding='utf-8')
+        return ['-f','concat','-safe','0','-i',str(manifest)]
+
+    def command(self,j,part):
+        cmd = [self.ffmpeg,'-hide_banner','-nostdin','-n','-loglevel','warning']
+        if j['sample']: cmd += ['-ss',str(j['sample'][0])]
+        cmd += self.input_args(j)
+        if j['sample']: cmd += ['-t',str(j['sample'][1])]
+        cmd += ['-map','0','-map_metadata','0','-map_chapters','0','-c','copy','-c:v',j['encoder'],'-pix_fmt','yuv420p']
+        if j['sample']: cmd += ['-c:a','aac','-b:a','192k']
+        if j.get('_normalize_part'):
+            n=j['normalization']
+            cmd += ['-vf','setpts=PTS-STARTPTS,setsar='+n.get('sar','1/1')+',fps='+n['fps'],'-r',n['fps'],'-c:a','aac','-b:a','192k','-ar',str(n['sample_rate']),'-ac',str(n['channels']),'-af','aresample=async=1:first_pts=0','-color_primaries','bt709','-color_trc','bt709','-colorspace','bt709','-color_range','tv']
+        if j['encoder']=='libx265': cmd += ['-crf',str(j['crf']),'-preset','medium','-x265-params','log-level=error:pools=4']
+        else:
+            cmd += ['-b:v',str(j['bitrate'])+'k']
+            if j['encoder']=='hevc_videotoolbox': cmd += ['-allow_sw','0']
+        return cmd+['-progress','pipe:1','-nostats','-f','matroska',str(part)]
+
+    def normalized_merge(self,j,part,log):
+        directory=Path(j['output']+'.segments');directory.mkdir(exist_ok=True)
+        normalized=[]
+        for i,source in enumerate(j['sources']):
+            if self.stop.is_set():raise Stopped()
+            clip=directory/(str(i)+'.mkv')
+            if clip.exists():clip.unlink()
+            sub=dict(j,sources=[source],sample=None,_normalize_part=True,duration=source['duration'])
+            self.progress.update(stage=f'형식 통일 {i+1}/{len(j["sources"])}',percent=0)
+            self.run_process(self.command(sub,clip),log,source['duration'])
+            normalized.append(self.probe(clip))
+        if any(self.signature(r)!=self.signature(normalized[0]) for r in normalized[1:]):
+            raise ValueError('형식을 통일한 중간 파일의 스트림이 일치하지 않아 병합을 중단했습니다.')
+        merge=dict(j,sources=normalized)
+        self.progress.update(stage='통일된 파일 병합',percent=0)
+        self.run_process([self.ffmpeg,'-hide_banner','-nostdin','-n','-v','warning',*self.input_args(merge),'-map','0','-c','copy','-progress','pipe:1','-nostats','-f','matroska',str(part)],log,j['duration'])
+
+    def run_process(self,cmd,log,total=0):
+        with log.open('a', encoding='utf-8') as err:
+            err.write('\nCOMMAND '+json.dumps(cmd,ensure_ascii=False)+'\n'); err.flush()
+            with self.lock:
+                if self.stop.is_set(): raise Stopped()
+                p = subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=err,text=True,encoding='utf-8',errors='replace')
+                self.proc = p
+            values = {}
+            try:
+                for line in p.stdout:
+                    if self.stop.is_set(): break
+                    k,_,v = line.strip().partition('=')
+                    values[k] = v
+                    if k=='out_time_us' and total and re.fullmatch(r'-?\d+', v):
+                        with self.lock: self.progress['percent'] = min(99.9,max(0,float(v)/1e6/total*100))
+                    if k=='speed':
+                        self.progress['speed'] = v
+                        current = next((j for j in self.jobs if j['id']==self.progress.get('id')), None)
+                        if current and shutil.disk_usage(Path(current['output']).parent).free < 256*1024**2: raise ValueError('여유 공간이 256 MiB 미만이므로 중단합니다.')
+                if self.stop.is_set():
+                    self.terminate(p); raise Stopped()
+                if p.wait(): raise RuntimeError('FFmpeg 실패. 로그: '+str(log))
+                return values
+            finally:
+                if p.poll() is None: self.terminate(p)
+                p.stdout.close(); self.proc = None
+
+    @staticmethod
+    def terminate(p):
+        if p.poll() is not None: return
+        p.terminate()
+        try: p.wait(timeout=5)
+        except subprocess.TimeoutExpired: p.kill(); p.wait()
+
+    def validate(self,j,path,log):
+        info = self.probe(path); src = j.get('expected') or j['sources'][0]
+        if abs(info['duration']-j['duration'])>max(1.0,len(j['sources'])*0.25): raise ValueError('전체 길이 검증 실패')
+        if len(info['streams']) != len(src['streams']): raise ValueError('스트림 개수 검증 실패')
+        for a,b in zip(src['streams'],info['streams']):
+            if a['codec_type']!=b['codec_type']: raise ValueError('스트림 순서/유형 검증 실패')
+            if a['codec_type']=='video':
+                if b['codec_name']!='hevc' or (a['width'],a['height'])!=(b['width'],b['height']): raise ValueError('HEVC/해상도 검증 실패')
+            elif a['codec_type']=='audio' and (a.get('channels'),a.get('sample_rate')) != (b.get('channels'),b.get('sample_rate')): raise ValueError('오디오 채널/샘플레이트 검증 실패')
+            elif ('aac' if j['sample'] and a['codec_type']=='audio' else a['codec_name'])!=b['codec_name']: raise ValueError('보존 스트림 코덱 검증 실패')
+        decoded = self.run_process([self.ffmpeg,'-hide_banner','-nostdin','-v','error','-xerror','-err_detect','explode','-i',str(path),'-map','0:v','-map','0:a?','-progress','pipe:1','-nostats','-f','null','-'],log,j['duration'])
+        end = decoded.get('out_time_us','N/A')
+        if not re.fullmatch(r'-?\d+',end) or float(end)/1e6 < j['duration']-max(1.0,len(j['sources'])*0.25): raise ValueError('디코딩된 실제 끝 시각이 전체 길이보다 짧습니다.')
+        return info
+
+    def compare(self,j,part,log):
+        offset = min(1.0,j['duration']/2)
+        for label, source, seek in [('source',j['sources'][0]['path'],j['sample'][0]+offset),('result',str(part),offset)]:
+            png=self.root/(j['id']+'-'+label+'.png')
+            if png.exists(): png.unlink()
+            self.run_process([self.ffmpeg,'-hide_banner','-nostdin','-n','-v','error','-ss',str(seek),'-i',source,'-map','0:v:0','-frames:v','1',str(png)],log)
+        self.run_process([self.ffmpeg,'-hide_banner','-nostdin','-v','info','-ss',str(j['sample'][0]),'-i',j['sources'][0]['path'],'-i',str(part),'-filter_complex','[0:v:0]setpts=PTS-STARTPTS[a];[1:v:0]setpts=PTS-STARTPTS[b];[a][b]ssim=shortest=1','-t',str(j['duration']),'-an','-f','null','-'],log)
+        found=re.findall(r'All:([0-9.]+)',log.read_text(encoding='utf-8'))
+        j['ssim']=float(found[-1]) if found else None
+        j['projected_bytes']=int(part.stat().st_size/j['duration']*j['sources'][0]['duration'])
+
+    def start(self):
+        with self.lock:
+            if self.worker and self.worker.is_alive(): raise ValueError('이미 실행 중입니다.')
+            self.stop.clear(); self.worker = threading.Thread(target=self._work,daemon=True); self.worker.start()
+
+    def halt(self):
+        self.stop.set()
+        with self.lock: p = self.proc
+        if p: self.terminate(p)
+
+    def _work(self):
+        for j in self.jobs[:]:
+            if self.stop.is_set(): break
+            if j['status'] not in ('pending','interrupted'): continue
+            part = Path(j['output']+'.partial'); log = self.root/(j['id']+'.log')
+            try:
+                for r in j['sources']:
+                    if fingerprint(r['path']) != {k:r[k] for k in ('size','mtime_ns')}: raise ValueError('분석 이후 원본이 변경되었습니다. 다시 분석하세요.')
+                if Path(j['output']).exists(): raise ValueError('출력 파일이 이미 존재합니다. 덮어쓰지 않습니다.')
+                if part.exists(): part.unlink() # only this app-owned partial, never sources
+                self.check_space(j)
+                j.pop('error',None)
+                j['status']='encoding'; self.progress={'id':j['id'],'percent':0}; self.save()
+                started = time.monotonic()
+                if j.get('normalization'): self.normalized_merge(j,part,log)
+                else: self.run_process(self.command(j,part),log,j['duration'])
+                j['encode_seconds'] = time.monotonic()-started
+                j['status']='validating'; self.save()
+                started = time.monotonic(); result = self.validate(j,part,log)
+                j['validation_seconds'] = time.monotonic()-started
+                if j['sample']:
+                    try: self.compare(j,part,log)
+                    except Stopped: raise
+                    except Exception as e: j['comparison_error']=str(e)
+                for r in j['sources']:
+                    if fingerprint(r['path']) != {k:r[k] for k in ('size','mtime_ns')}: raise ValueError('처리 중 원본 변경 감지')
+                # link is exclusive and atomic; no overwriting a file that appeared meanwhile.
+                os.link(part,j['output']); part.unlink()
+                if j.get('normalization'):
+                    for i in range(len(j['sources'])):
+                        clip=Path(j['output']+'.segments')/(str(i)+'.mkv')
+                        if clip.exists(): clip.unlink()
+                    Path(j['output']+'.segments').rmdir()
+                j.update(status='done',result_bytes=result['size'],result_duration=result['duration'],speed=j['duration']/j['encode_seconds'],verified='duration+streams+full_decode')
+            except Exception as e:
+                j['status']='interrupted' if self.stop.is_set() or isinstance(e,Stopped) else 'failed'
+                j['error']=str(e)
+                with log.open('a',encoding='utf-8') as f: f.write('\n'+repr(e)+'\n')
+            finally:
+                self.save(); self.report()
+        self.progress={}
+
+    def retry(self,jid):
+        with self.lock:
+            if self.worker and self.worker.is_alive(): raise ValueError('먼저 대기열을 중지하세요.')
+            j = next(j for j in self.jobs if j['id']==jid)
+            if j['status'] not in ('failed','interrupted'): raise ValueError('실패/중단 작업만 재시도 가능')
+            j['status']='pending'; self.save()
+
+    def remove(self, jid=None, pending_only=False):
+        """Forget queue entries only; never unlink media, partials, frames or logs."""
+        with self.lock:
+            if self.worker and self.worker.is_alive():
+                raise ValueError('먼저 중지를 누르고 현재 작업이 멈출 때까지 기다리세요.')
+            if pending_only:
+                removed = [j for j in self.jobs if j['status']=='pending']
+            else:
+                removed = [j for j in self.jobs if j['id']==jid]
+                if not removed: raise ValueError('대기열에서 작업을 찾을 수 없습니다.')
+            ids = {j['id'] for j in removed}
+            self.jobs = [j for j in self.jobs if j['id'] not in ids]
+            self.save(); self.report()
+            return {'removed':len(removed)}
+
+    def report(self):
+        with self.lock:
+            path = self.root/'results.csv'; tmp=self.root/'results.csv.tmp'
+            keys = ['id','status','output','encoder','duration','encode_seconds','validation_seconds','speed','result_bytes','result_duration','verified','error']
+            with tmp.open('w',newline='',encoding='utf-8-sig') as f:
+                w=csv.DictWriter(f,fieldnames=keys,extrasaction='ignore'); w.writeheader()
+                for j in self.jobs: w.writerow(j)
+            os.replace(tmp,path)
+            return path
+
+    def snapshot(self):
+        with self.lock:
+            estimates = []
+            for j in self.jobs:
+                if j['status']=='done':
+                    pending = sum(k['duration'] for k in self.jobs if k['status'] in ('pending','interrupted') and (k['encoder'],k['bitrate'],k['crf'])==(j['encoder'],j['bitrate'],j['crf']))
+                    estimates.append({'reference':j['id'],'encoder':j['encoder'],'speed':j['speed'],'validation_hours_per_media_hour':j['validation_seconds']/j['duration'],'remaining_encode_hours':pending/j['speed']/3600,'remaining_validation_hours':pending*j['validation_seconds']/j['duration']/3600,'note':'동일 설정 기준, 내용·해상도·발열·디스크에 따라 달라짐'})
+            return json.loads(json.dumps({'catalog':self.catalog,'candidates':self.candidates,'jobs':self.jobs,'progress':self.progress,'message':self.message,'estimates':estimates,'running':bool(self.worker and self.worker.is_alive())}))
