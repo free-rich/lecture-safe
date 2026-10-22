@@ -1,0 +1,38 @@
+name: Desktop builds
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/desktop-audio-modes]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install FFmpeg
+        shell: pwsh
+        run: |
+          choco install ffmpeg -y --no-progress
+          $ffmpeg = Get-ChildItem C:\ProgramData\chocolatey\lib\ffmpeg -Filter ffmpeg.exe -Recurse | Select-Object -First 1
+          if (-not $ffmpeg) { throw 'FFmpeg not found' }
+          $ffmpeg.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - run: python -m pip install -r requirements-desktop.txt
+      - name: Test audio and queue behavior
+        run: python -m unittest discover -s tests -v
+      - name: Package Windows app
+        run: python packaging/build_desktop.py
+      - name: Check packaged backend and bundled tools
+        shell: pwsh
+        run: |
+          $process = Start-Process -FilePath 'dist/Lecture Safe/Lecture Safe.exe' -ArgumentList '--smoke-test','--state',"$env:RUNNER_TEMP/lecture-safe-smoke" -PassThru -Wait
+          if ($process.ExitCode -ne 0) { throw 'Smoke test failed' }
+          Get-Content "$env:RUNNER_TEMP/lecture-safe-smoke/smoke-test.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lecture-Safe-Windows-x64
+          path: dist/Lecture Safe/
+          retention-days: 30

@@ -4,6 +4,9 @@ import csv, hashlib, json, math, os, re, shutil, subprocess, threading, time, uu
 from pathlib import Path
 
 ENCODERS = ('hevc_videotoolbox', 'libx265', 'hevc_qsv', 'hevc_nvenc')
+def process_options():
+    return {'creationflags':subprocess.CREATE_NO_WINDOW} if os.name=='nt' else {}
+
 class Stopped(Exception): pass
 
 def atomic_json(path, value):
@@ -36,7 +39,7 @@ class Engine:
         with self.lock: atomic_json(self.db, self.jobs)
 
     def probe(self, path):
-        p = subprocess.run([self.ffprobe, '-v', 'error', '-show_format', '-show_streams', '-show_data_hash', 'sha256', '-of', 'json', str(path)], capture_output=True, text=True, timeout=120)
+        p = subprocess.run([self.ffprobe, '-v', 'error', '-show_format', '-show_streams', '-show_data_hash', 'sha256', '-of', 'json', str(path)], capture_output=True, text=True, timeout=120, **process_options())
         if p.returncode: raise ValueError(p.stderr[-3000:])
         d = json.loads(p.stdout)
         duration = float(d.get('format', {}).get('duration', 0))
@@ -45,7 +48,7 @@ class Engine:
         return {'path': str(Path(path).resolve()), 'duration': duration, 'streams': d['streams'], **fingerprint(path)}
 
     def capabilities(self):
-        p = subprocess.run([self.ffmpeg, '-hide_banner', '-encoders'], capture_output=True, text=True, timeout=20)
+        p = subprocess.run([self.ffmpeg, '-hide_banner', '-encoders'], capture_output=True, text=True, timeout=20, **process_options())
         if p.returncode: raise ValueError(p.stderr)
         return [e for e in ENCODERS if re.search(r'\b'+e+r'\b', p.stdout)]
 
@@ -84,8 +87,9 @@ class Engine:
         keys = ('codec_type','codec_name','profile','width','height','pix_fmt','r_frame_rate','time_base','sample_rate','channels','channel_layout','extradata_hash')
         return [tuple(s.get(k) for k in keys) for s in row['streams']]
 
-    def enqueue(self, paths, output, encoder='hevc_videotoolbox', bitrate=2500, crf=26, approved=False, sample=None, normalize=False):
+    def enqueue(self, paths, output, encoder='hevc_videotoolbox', bitrate=2500, crf=26, approved=False, sample=None, normalize=False, audio_mode="preserve"):
         with self.lock:
+            if audio_mode not in ('preserve','stereo','mono'): raise ValueError('사운드는 원본 유지, 스테레오 또는 모노를 선택하세요.')
             if encoder not in ENCODERS: raise ValueError('지원하지 않는 인코더')
             bitrate = int(bitrate); crf = int(crf)
             if not 100 <= bitrate <= 100000 or not 0 <= crf <= 51: raise ValueError('비트레이트 100–100000 kbps, CRF 0–51')
@@ -116,12 +120,18 @@ class Engine:
                     if (v['width'],v['height']) != (first['width'],first['height']): raise ValueError('해상도가 다른 파일은 형식 통일 병합에서 지원하지 않습니다.')
                 sar=first.get('sample_aspect_ratio') or '1:1'
                 if sar in ('0:1','N/A'): sar='1:1'
-                normalization={'sar':sar.replace(':','/'),'fps':fps,'sample_rate':48000,'channels':2,'audio_codec':'aac'}
+                channels = {'mono':1,'stereo':2}.get(audio_mode, rows[0]['streams'][1].get('channels'))
+                if audio_mode=='preserve' and (channels not in (1,2) or any(r['streams'][1].get('channels')!=channels for r in rows)): raise ValueError('원본 오디오 채널 구성이 다릅니다. 사운드를 스테레오 또는 모노로 선택해 형식을 통일하세요.')
+                normalization={'sar':sar.replace(':','/'),'fps':fps,'sample_rate':48000,'channels':channels,'audio_codec':'aac'}
                 expected=json.loads(json.dumps(rows[0]))
-                expected['streams'][1].update(codec_name='aac',sample_rate='48000',channels=2,channel_layout='stereo')
+                expected['streams'][1].update(codec_name='aac',sample_rate='48000',channels=channels,channel_layout='mono' if channels==1 else 'stereo')
             if any(s['codec_type'] not in ('video','audio','subtitle','attachment') for s in rows[0]['streams']): raise ValueError('데이터 스트림은 지원하지 않습니다. 별도 보존이 필요합니다.')
             if sum(s['codec_type']=='video' for s in rows[0]['streams']) != 1: raise ValueError('단일 영상 스트림만 지원합니다.')
             if any(s.get('color_transfer') in ('smpte2084','arib-std-b67') or '10' in s.get('pix_fmt','') or '12' in s.get('pix_fmt','') for r in rows for s in r['streams'] if s['codec_type']=='video'): raise ValueError('HDR/10-bit 이상 영상은 현재 지원하지 않습니다. 원본을 보존하세요.')
+            if audio_mode!='preserve':
+                expected = expected or json.loads(json.dumps(rows[0]))
+                for stream in expected['streams']:
+                    if stream['codec_type']=='audio': stream.update(codec_name='aac',sample_rate='48000',channels=1 if audio_mode=='mono' else 2,channel_layout='mono' if audio_mode=='mono' else 'stereo')
             duration = sum(r['duration'] for r in rows)
             if sample:
                 if len(rows)!=1: raise ValueError('미리보기는 대표 파일 한 개를 선택하세요.')
@@ -131,7 +141,7 @@ class Engine:
             out.mkdir(parents=True, exist_ok=True)
             jid = uuid.uuid4().hex[:12]
             target = out / (Path(resolved[0]).stem + ('-preview-' if sample else '-hevc-') + jid + '.mkv')
-            j = {'id':jid,'input_root':str(inp),'sources':rows,'output':str(target),'encoder':encoder,'bitrate':bitrate,'crf':crf,'approved':approved,'normalization':normalization,'expected':expected,'sample':sample,'duration':duration,'status':'pending','created':time.time()}
+            j = {'id':jid,'input_root':str(inp),'sources':rows,'output':str(target),'encoder':encoder,'audio_mode':audio_mode,'bitrate':bitrate,'crf':crf,'approved':approved,'normalization':normalization,'expected':expected,'sample':sample,'duration':duration,'status':'pending','created':time.time()}
             space = self.check_space(j)
             device = out.stat().st_dev
             reserved = sum(self.estimate_bytes(k) for k in self.jobs if k['status'] in ('pending','interrupted','encoding','validating') and Path(k['output']).parent.exists() and Path(k['output']).parent.stat().st_dev == device)
@@ -170,9 +180,11 @@ class Engine:
         if j['sample']: cmd += ['-t',str(j['sample'][1])]
         cmd += ['-map','0','-map_metadata','0','-map_chapters','0','-c','copy','-c:v',j['encoder'],'-pix_fmt','yuv420p']
         if j['sample']: cmd += ['-c:a','aac','-b:a','192k']
+        if j.get('audio_mode') in ('mono','stereo'):
+            cmd += ['-c:a','aac','-b:a','96k' if j['audio_mode']=='mono' else '192k','-ar','48000','-ac','1' if j['audio_mode']=='mono' else '2']
         if j.get('_normalize_part'):
             n=j['normalization']
-            cmd += ['-vf','setpts=PTS-STARTPTS,setsar='+n.get('sar','1/1')+',fps='+n['fps'],'-r',n['fps'],'-c:a','aac','-b:a','192k','-ar',str(n['sample_rate']),'-ac',str(n['channels']),'-af','aresample=async=1:first_pts=0','-color_primaries','bt709','-color_trc','bt709','-colorspace','bt709','-color_range','tv']
+            cmd += ['-vf','setpts=PTS-STARTPTS,setsar='+n.get('sar','1/1')+',fps='+n['fps'],'-r',n['fps'],'-c:a','aac','-b:a','96k' if n['channels']==1 else '192k','-ar',str(n['sample_rate']),'-ac',str(n['channels']),'-af','aresample=async=1:first_pts=0','-color_primaries','bt709','-color_trc','bt709','-colorspace','bt709','-color_range','tv']
         if j['encoder']=='libx265': cmd += ['-crf',str(j['crf']),'-preset','medium','-x265-params','log-level=error:pools=4']
         else:
             cmd += ['-b:v',str(j['bitrate'])+'k']
@@ -201,7 +213,7 @@ class Engine:
             err.write('\nCOMMAND '+json.dumps(cmd,ensure_ascii=False)+'\n'); err.flush()
             with self.lock:
                 if self.stop.is_set(): raise Stopped()
-                p = subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=err,text=True,encoding='utf-8',errors='replace')
+                p = subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=err,text=True,encoding='utf-8',errors='replace',**process_options())
                 self.proc = p
             values = {}
             try:
@@ -333,7 +345,7 @@ class Engine:
     def report(self):
         with self.lock:
             path = self.root/'results.csv'; tmp=self.root/'results.csv.tmp'
-            keys = ['id','status','output','encoder','duration','encode_seconds','validation_seconds','speed','result_bytes','result_duration','verified','error']
+            keys = ['id','status','output','encoder','audio_mode','duration','encode_seconds','validation_seconds','speed','result_bytes','result_duration','verified','error']
             with tmp.open('w',newline='',encoding='utf-8-sig') as f:
                 w=csv.DictWriter(f,fieldnames=keys,extrasaction='ignore'); w.writeheader()
                 for j in self.jobs: w.writerow(j)
@@ -345,6 +357,6 @@ class Engine:
             estimates = []
             for j in self.jobs:
                 if j['status']=='done':
-                    pending = sum(k['duration'] for k in self.jobs if k['status'] in ('pending','interrupted') and (k['encoder'],k['bitrate'],k['crf'])==(j['encoder'],j['bitrate'],j['crf']))
+                    pending = sum(k['duration'] for k in self.jobs if k['status'] in ('pending','interrupted') and (k['encoder'],k['bitrate'],k['crf'],k.get('audio_mode','preserve'))==(j['encoder'],j['bitrate'],j['crf'],j.get('audio_mode','preserve')))
                     estimates.append({'reference':j['id'],'encoder':j['encoder'],'speed':j['speed'],'validation_hours_per_media_hour':j['validation_seconds']/j['duration'],'remaining_encode_hours':pending/j['speed']/3600,'remaining_validation_hours':pending*j['validation_seconds']/j['duration']/3600,'note':'동일 설정 기준, 내용·해상도·발열·디스크에 따라 달라짐'})
             return json.loads(json.dumps({'catalog':self.catalog,'candidates':self.candidates,'jobs':self.jobs,'progress':self.progress,'message':self.message,'estimates':estimates,'running':bool(self.worker and self.worker.is_alive())}))

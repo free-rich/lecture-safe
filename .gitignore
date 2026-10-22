@@ -38,3 +38,10 @@ htmlcov/
 .DS_Store
 .idea/
 .vscode/
+# Frozen build outputs and FFmpeg bundles
+build/
+dist/
+tools/
+*.spec
+*.dmg
+*.app/

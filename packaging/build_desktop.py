@@ -1,0 +1,18 @@
+"""Build on the destination OS. FFmpeg/ffprobe are included, never downloaded at runtime."""
+import argparse, hashlib, json, os, platform, shutil, subprocess, sys
+from pathlib import Path
+root=Path(__file__).resolve().parents[1]
+p=argparse.ArgumentParser();p.add_argument('--ffmpeg',default=os.environ.get('FFMPEG') or shutil.which('ffmpeg'));p.add_argument('--ffprobe',default=os.environ.get('FFPROBE') or shutil.which('ffprobe'));p.add_argument('--destination',type=Path,default=root/'dist');p.add_argument('--work',type=Path,default=root/'build');a=p.parse_args()
+if not a.ffmpeg or not a.ffprobe:p.error('Provide FFmpeg and ffprobe paths (same build); see DESKTOP.md')
+for tool in (a.ffmpeg,a.ffprobe):subprocess.run([tool,'-version'],stdout=subprocess.DEVNULL,check=True)
+licenses=a.work/'third-party';licenses.mkdir(parents=True,exist_ok=True)
+for tool in (a.ffmpeg,a.ffprobe):
+ name=Path(tool).stem
+ (licenses/(name+'-version.txt')).write_bytes(subprocess.check_output([tool,'-version'],stderr=subprocess.STDOUT))
+ (licenses/(name+'-license.txt')).write_bytes(subprocess.check_output([tool,'-L'],stderr=subprocess.STDOUT))
+(licenses/'NOTICE.md').write_text('FFmpeg/ffprobe are separate GPL programs. Their exact version and build configuration are recorded beside this notice. Source: https://ffmpeg.org/download.html ; https://github.com/FFmpeg/FFmpeg . The application source is available in its private project repository. Re-distribution of binaries requires the corresponding third-party license/source obligations; consult the license notices before distributing outside your organization.\n')
+command=[sys.executable,'-m','PyInstaller','--noconfirm','--clean','--windowed','--onedir','--name','Lecture Safe','--distpath',str(a.destination),'--workpath',str(a.work/'pyinstaller'),'--specpath',str(a.work),'--add-data',str(root/'dashboard.html')+os.pathsep+'.','--add-data',str(licenses)+os.pathsep+'licenses','--add-data',str(root/'LICENSE')+os.pathsep+'licenses','--add-binary',str(Path(a.ffmpeg).resolve())+os.pathsep+'tools','--add-binary',str(Path(a.ffprobe).resolve())+os.pathsep+'tools','--collect-all','webview','--exclude-module','PyQt5','--exclude-module','PyQt6','--exclude-module','PySide2','--exclude-module','PySide6']
+if sys.platform=='darwin':command+=['--osx-bundle-identifier','io.lecturesafe.desktop','--target-arch',platform.machine()]
+command+=[str(root/'desktop.py')]
+subprocess.run(command,check=True,cwd=root,env=dict(os.environ,PYINSTALLER_CONFIG_DIR=str(a.work/'cache')))
+print('Built native desktop app at',a.destination)

@@ -1,0 +1,73 @@
+"""Native desktop entry point. Frozen builds include Python, WebView bridge and FFmpeg."""
+import argparse, json, os, sys, threading, tempfile
+from pathlib import Path
+from app import serve, instance_guard
+from engine import Engine
+
+def data_directory():
+    if sys.platform=='darwin':return Path.home()/'Library'/'Application Support'/'Lecture Safe'
+    return Path(os.environ.get('LOCALAPPDATA',str(Path.home()/'AppData'/'Local')))/'Lecture Safe'
+
+def tool_path(name):
+    suffix='.exe' if sys.platform=='win32' else ''
+    bundled=Path(__file__).resolve().parent/'tools'/(name+suffix)
+    if bundled.is_file():return str(bundled)
+    import shutil
+    found=os.environ.get(name.upper()) or shutil.which(name)
+    if not found:raise RuntimeError('필수 도구가 없습니다: '+name)
+    return found
+
+class DesktopAPI:
+    def __init__(self):self.window=None
+    def choose_folder(self):
+        import webview
+        result=self.window.create_file_dialog(webview.FileDialog.FOLDER)
+        return str(result[0]) if result else None
+
+def main():
+    import webview
+    p=argparse.ArgumentParser();p.add_argument('--state');p.add_argument('--smoke-test',action='store_true');a=p.parse_args()
+    state=Path(a.state) if a.state else data_directory()
+    guard=instance_guard(state)
+    ff,fp=tool_path('ffmpeg'),tool_path('ffprobe')
+    engine=Engine(state,ff,fp)
+    ready=threading.Event();context={}
+    def started(url,server,verifier):context.update(url=url,server=server,verifier=verifier);ready.set()
+    def backend():
+        try:serve(engine,browser=False,ready=started)
+        except Exception as e:context['error']=str(e);ready.set()
+    thread=threading.Thread(target=backend,daemon=True);thread.start()
+    if not ready.wait(30) or 'error' in context:raise RuntimeError(context.get('error','시작 시간이 초과됐습니다.'))
+    if a.smoke_test:
+        import urllib.request
+        from urllib.parse import urlparse,parse_qs
+        parsed=urlparse(context['url']);token=parse_qs(parsed.query)['token'][0]
+        request=urllib.request.Request(context['url'].split('/?')[0]+'/state',headers={'X-Token':token})
+        with urllib.request.urlopen(request) as response:assert 'jobs' in json.load(response)
+        info={'platform':sys.platform,'frozen':bool(getattr(sys,'frozen',False)),'ffmpeg':Path(ff).name,'ffprobe':Path(fp).name,'encoders':engine.capabilities(),'server_ok':True}
+        (state/'smoke-test.json').write_text(json.dumps(info,indent=2));context['server'].shutdown();thread.join(20);return
+    api=DesktopAPI()
+    webview.settings['ALLOW_DOWNLOADS']=True
+    window=webview.create_window('Lecture Safe',context['url'],js_api=api,width=1180,height=880,min_size=(850,600),text_select=True,background_color='#101723')
+    api.window=window
+    def closing():
+        active=bool(engine.worker and engine.worker.is_alive())
+        v=context.get('verifier');active=active or bool(v and v.thread and v.thread.is_alive())
+        if active:return window.create_confirmation_dialog('진행 중인 작업','앱을 닫으면 현재 변환/재검사가 중단됩니다. 다음 실행에서 처음부터 재개할 수 있습니다. 종료할까요?')
+        return True
+    window.events.closing+=closing
+    try:webview.start(gui='edgechromium' if sys.platform=='win32' else None,private_mode=True)
+    finally:context['server'].shutdown();thread.join(20)
+
+if __name__=='__main__':
+    try:main()
+    except Exception as e:
+        import traceback
+        target=Path(tempfile.gettempdir())/'lecture-safe-startup-error.txt'
+        target.write_text(traceback.format_exc(),encoding='utf-8')
+        if sys.stderr:print(str(e),file=sys.stderr)
+        try:
+            import tkinter.messagebox
+            tkinter.messagebox.showerror('Lecture Safe',str(e)+'\n로그: '+str(target))
+        except Exception:pass
+        sys.exit(1)

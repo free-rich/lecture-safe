@@ -129,13 +129,26 @@ class Safety(unittest.TestCase):
         subprocess.run([FF,'-v','error','-f','lavfi','-i','testsrc2=size=320x180:rate=30000/1001','-f','lavfi','-i','sine=sample_rate=44100','-t','3','-vf','setsar=0','-c:v','libx264','-c:a','aac','-ac','2',str(b)],check=True)
         self.e.scan(folder)
         with self.assertRaisesRegex(ValueError,'형식을 맞춰 병합'):self.e.enqueue([str(a),str(b)],self.out,encoder='libx265',approved=True)
-        j=self.e.enqueue([str(a),str(b)],self.out,encoder='libx265',approved=True,normalize=True)
+        j=self.e.enqueue([str(a),str(b)],self.out,encoder='libx265',approved=True,normalize=True,audio_mode='stereo')
         self.run_jobs();self.assertEqual(j['status'],'done',j)
         streams=self.e.probe(j['output'])['streams'];self.assertEqual(streams[1]['channels'],2);self.assertEqual(streams[1]['sample_rate'],'48000')
         self.assertAlmostEqual(j['result_duration'],7,delta=1);self.assertFalse(Path(j['output']+'.segments').exists())
     def test_normalize_requires_multiple_approved_sources(self):
         with self.assertRaises(ValueError):self.e.enqueue([str(self.a)],self.out,encoder='libx265',normalize=True)
         with self.assertRaises(ValueError):self.e.enqueue([str(self.a),str(self.b)],self.out,encoder='libx265',normalize=True)
+
+    def test_audio_modes_actual_encode_and_validation(self):
+        for mode,channels in [('mono',1),('stereo',2)]:
+            j=self.add(audio_mode=mode);self.run_jobs();self.assertEqual(j['status'],'done',j)
+            stream=self.e.probe(j['output'])['streams'][1]
+            self.assertEqual(stream['channels'],channels);self.assertEqual(stream['sample_rate'],'48000')
+            self.e.validate(j,Path(j['output']),self.e.root/(mode+'.log'))
+    def test_invalid_audio_mode(self):
+        with self.assertRaises(ValueError):self.add(audio_mode='invalid')
+    def test_normalized_mono(self):
+        j=self.e.enqueue([str(self.a),str(self.b)],self.out,encoder='libx265',approved=True,normalize=True,audio_mode='mono')
+        self.run_jobs();self.assertEqual(j['status'],'done',j)
+        self.assertEqual(self.e.probe(j['output'])['streams'][1]['channels'],1)
 
     def test_duplicate_source(self):
         with self.assertRaises(ValueError): self.e.enqueue([str(self.a),str(self.a)],self.out,approved=True)

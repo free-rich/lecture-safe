@@ -7,7 +7,7 @@ from urllib.parse import urlparse, parse_qs
 from engine import Engine
 
 
-def serve(engine, host='127.0.0.1', port=0, browser=True):
+def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
     token = __import__('os').environ.get('LECTURE_SAFE_SESSION_TOKEN') or secrets.token_urlsafe(32)
     busy = threading.Lock()
     class Handler(BaseHTTPRequestHandler):
@@ -79,7 +79,8 @@ def serve(engine, host='127.0.0.1', port=0, browser=True):
         verifier=Verifier(engine.root/'rechecks',f'http://{host}:{server.server_port}',token,engine.ffmpeg,engine.ffprobe)
         threading.Thread(target=serve_verifier,args=(verifier,server.server_port+1),daemon=True).start()
     url=f'http://{host}:{server.server_port}/?token={token}'
-    print('Lecture Safe 실행:',url,flush=True)
+    if __import__('sys').stdout: print('Lecture Safe 실행:',url,flush=True)
+    if ready: ready(url,server,verifier)
     if browser: webbrowser.open(url)
     try: server.serve_forever(poll_interval=0.2)
     finally:

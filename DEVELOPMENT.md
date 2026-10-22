@@ -82,3 +82,7 @@ git push -u origin HEAD
 ```
 
 Open a pull request for review when requested. Keep the default branch runnable. Review staged files for local paths, session tokens, media and generated artifacts before every push.
+
+## Desktop distribution
+
+`desktop.py` embeds the same local dashboard in pywebview. `packaging/build_desktop.py` uses PyInstaller on the target OS and includes FFmpeg/ffprobe and notices. `requirements-desktop.txt` pins build/runtime GUI dependencies. The standard-library browser entry point remains available. See DESKTOP.md. The desktop runtime uses its own per-user data directory and process lock, independent of a browser-mode development server. Frozen smoke tests support `--smoke-test --state <temporary-directory>`. Audio mode defaults to preserve for new jobs; old persisted jobs without audio_mode retain previous behavior. Explicit mono/stereo changes expected validation metadata as well as FFmpeg encoding flags.
