@@ -26,10 +26,13 @@ jobs:
       - name: Package Windows app
         run: python packaging/build_desktop.py
       - name: Check packaged backend and bundled tools
+        timeout-minutes: 2
         shell: pwsh
         run: |
-          $process = Start-Process -FilePath 'dist/Lecture Safe/Lecture Safe.exe' -ArgumentList '--smoke-test','--state',"$env:RUNNER_TEMP/lecture-safe-smoke" -PassThru -Wait
-          if ($process.ExitCode -ne 0) { throw 'Smoke test failed' }
+          $process = Start-Process -FilePath 'dist/Lecture Safe/Lecture Safe.exe' -ArgumentList '--smoke-test','--state',"$env:RUNNER_TEMP/lecture-safe-smoke" -PassThru
+          if (-not $process.WaitForExit(60000)) { $process.Kill(); throw 'Frozen smoke test timed out' }
+          if (Test-Path "$env:TEMP/lecture-safe-startup-error.txt") { Get-Content "$env:TEMP/lecture-safe-startup-error.txt" }
+          if ($process.ExitCode -ne 0) { throw "Smoke test failed: $($process.ExitCode)" }
           Get-Content "$env:RUNNER_TEMP/lecture-safe-smoke/smoke-test.json"
       - uses: actions/upload-artifact@v4
         with:

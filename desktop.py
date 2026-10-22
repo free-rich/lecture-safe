@@ -66,6 +66,7 @@ if __name__=='__main__':
         target=Path(tempfile.gettempdir())/'lecture-safe-startup-error.txt'
         target.write_text(traceback.format_exc(),encoding='utf-8')
         if sys.stderr:print(str(e),file=sys.stderr)
+        if '--smoke-test' in sys.argv: sys.exit(1)
         try:
             import tkinter.messagebox
             tkinter.messagebox.showerror('Lecture Safe',str(e)+'\n로그: '+str(target))
