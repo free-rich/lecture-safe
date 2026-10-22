@@ -79,7 +79,7 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
         verifier=Verifier(engine.root/'rechecks',f'http://{host}:{server.server_port}',token,engine.ffmpeg,engine.ffprobe)
         threading.Thread(target=serve_verifier,args=(verifier,server.server_port+1),daemon=True).start()
     url=f'http://{host}:{server.server_port}/?token={token}'
-    if __import__('sys').stdout: print('Lecture Safe 실행:',url,flush=True)
+    if not getattr(__import__('sys'),'frozen',False) and __import__('sys').stdout: print('Lecture Safe:',url,flush=True)
     if ready: ready(url,server,verifier)
     if browser: webbrowser.open(url)
     try: server.serve_forever(poll_interval=0.2)
