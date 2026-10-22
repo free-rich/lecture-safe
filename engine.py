@@ -39,7 +39,7 @@ class Engine:
         with self.lock: atomic_json(self.db, self.jobs)
 
     def probe(self, path):
-        p = subprocess.run([self.ffprobe, '-v', 'error', '-show_format', '-show_streams', '-show_data_hash', 'sha256', '-of', 'json', str(path)], capture_output=True, text=True, timeout=120, **process_options())
+        p = subprocess.run([self.ffprobe, '-v', 'error', '-show_format', '-show_streams', '-show_data_hash', 'sha256', '-of', 'json', str(path)], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=120, **process_options())
         if p.returncode: raise ValueError(p.stderr[-3000:])
         d = json.loads(p.stdout)
         duration = float(d.get('format', {}).get('duration', 0))
@@ -48,7 +48,7 @@ class Engine:
         return {'path': str(Path(path).resolve()), 'duration': duration, 'streams': d['streams'], **fingerprint(path)}
 
     def capabilities(self):
-        p = subprocess.run([self.ffmpeg, '-hide_banner', '-encoders'], capture_output=True, text=True, timeout=20, **process_options())
+        p = subprocess.run([self.ffmpeg, '-hide_banner', '-encoders'], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=20, **process_options())
         if p.returncode: raise ValueError(p.stderr)
         return [e for e in ENCODERS if re.search(r'\b'+e+r'\b', p.stdout)]
 

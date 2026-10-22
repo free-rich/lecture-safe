@@ -45,3 +45,5 @@ tools/
 *.spec
 *.dmg
 *.app/
+
+frozen-audio-results.json

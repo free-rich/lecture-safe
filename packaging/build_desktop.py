@@ -15,4 +15,9 @@ command=[sys.executable,'-m','PyInstaller','--noconfirm','--clean','--windowed',
 if sys.platform=='darwin':command+=['--osx-bundle-identifier','io.lecturesafe.desktop','--target-arch',platform.machine()]
 command+=[str(root/'desktop.py')]
 subprocess.run(command,check=True,cwd=root,env=dict(os.environ,PYINSTALLER_CONFIG_DIR=str(a.work/'cache')))
+if sys.platform=='darwin':
+    bundle=a.destination/'Lecture Safe.app'
+    subprocess.run(['xattr','-cr',str(bundle)],check=True)
+    subprocess.run(['codesign','--force','--deep','--sign','-',str(bundle)],check=True)
+    subprocess.run(['codesign','--verify','--deep','--strict',str(bundle)],check=True)
 print('Built native desktop app at',a.destination)
