@@ -22,3 +22,9 @@ A separate short test using copied excerpts from four locally authorized inputs 
 A full library of thousands of recordings has not been processed as an endurance test. Windows UHD 630 QSV and GTX 1050 NVENC have not been validated on physical Windows devices. exFAT/NAS publication is unsupported where hardlinks are unavailable. HDR/10-bit input is rejected. Browser UI checks are manual, not an automated end-to-end suite.
 
 Re-run the documented tests on your machine. Generated local test results are intentionally ignored by Git.
+
+## Native desktop and audio channels
+
+macOS Apple Silicon package: Python and FFmpeg/ffprobe embedded with pywebview; native window and folder-selection buttons verified. A packaged-app API test encoded temporary synthetic video using VideoToolbox with mono and stereo, confirmed 1/2 channels at 48 kHz, passed full decode validation, and preserved input SHA-256. Python suite: 33 passed on Mac; JavaScript selection suite: 8 passed. The final Mac ZIP was unpacked and its signature and frozen backend/tool smoke test passed.
+
+Windows CI exposed locale-dependent decoding of FFprobe output and persisted JSON with Korean paths; both now use explicit UTF-8. Windows build status and downloadable artifacts are recorded in the associated GitHub Actions run. Physical UHD 630/GTX 1050 and interactive Windows GUI remain unverified on the user's laptop.

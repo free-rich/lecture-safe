@@ -96,7 +96,7 @@ node tests/test_verify_selection.cjs
 
 Python 실행에는 Node가 필요 없으며 Node는 선택 로직 테스트용입니다. 통합 테스트용 FFmpeg에는 libx264/libx265/AAC가 있어야 합니다. 자세한 구조와 안전한 업데이트 방법은 [DEVELOPMENT.md](DEVELOPMENT.md), 실제 검증 범위는 [TEST-REPORT.md](TEST-REPORT.md)를 참고하세요.
 
-녹화 파일, 상태, 토큰, 로그, 개인 경로가 포함된 스크린샷/측정 결과는 저장소에 포함하지 않습니다. FFmpeg 실행 파일도 배포하지 않습니다.
+녹화 파일, 상태, 토큰, 로그, 개인 경로가 포함된 스크린샷/측정 결과는 저장소에 포함하지 않습니다. Git 소스에는 FFmpeg 실행 파일을 넣지 않습니다. 독립 앱 배포본에는 FFmpeg/ffprobe와 해당 라이선스 안내를 포함합니다.
 
 ## 라이선스·참고
 

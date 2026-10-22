@@ -13,7 +13,7 @@ Read README.md and DEVELOPMENT.md before editing. These rules apply to all contr
 
 ## Implementation
 
-- Python 3.10+, standard library at runtime; FFmpeg and ffprobe are external dependencies.
+- Python 3.10+. Browser runtime uses the standard library; desktop builds additionally use pywebview/PyInstaller and bundle FFmpeg/ffprobe. Keep desktop dependencies in requirements-desktop.txt.
 - Bind to 127.0.0.1 only and retain token, Host and Origin validation. No cloud uploads.
 - Separate independent encoding, normalized merge and additional recheck state. Do not reuse one subprocess/stop event across encoding and rechecks.
 - Preserve previous queues and optional-key compatibility when changing the job schema.
