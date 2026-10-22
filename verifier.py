@@ -10,7 +10,7 @@ class Verifier:
         self.engine=Engine(self.root/'worker',ffmpeg,ffprobe)
         self.main_url=main_url.rstrip('/'); self.token=token; self.lock=threading.RLock()
         self.db=self.root/'checks.json'
-        self.checks=json.loads(self.db.read_text()) if self.db.exists() else {}
+        self.checks=json.loads(self.db.read_text(encoding='utf-8')) if self.db.exists() else {}
         for c in self.checks.values():
             if c['status'] in ('pending','running'): c['status']='interrupted'
         self.thread=None; self.save()

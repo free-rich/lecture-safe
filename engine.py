@@ -30,7 +30,7 @@ class Engine:
         self.lock = threading.RLock(); self.stop = threading.Event(); self.worker = None
         self.proc = None; self.progress = {}; self.message = ''; self.catalog = []; self.candidates = []
         self.db = self.root / 'queue.json'
-        self.jobs = json.loads(self.db.read_text()) if self.db.exists() else []
+        self.jobs = json.loads(self.db.read_text(encoding='utf-8')) if self.db.exists() else []
         for j in self.jobs:
             if j['status'] in ('encoding', 'validating'): j['status'] = 'interrupted'
         self.save()
