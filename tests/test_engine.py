@@ -26,6 +26,13 @@ class Safety(unittest.TestCase):
         return self.e.enqueue([str(self.a)],self.out,encoder='libx265',**kw)
     def run_jobs(self):
         self.e.start(); self.e.worker.join(90); self.assertFalse(self.e.worker.is_alive())
+    def test_windows_rejects_mac_encoder(self):
+        with patch('engine.sys.platform','win32'):
+            with self.assertRaisesRegex(ValueError,'Mac 전용'):
+                self.e.enqueue([str(self.a)],self.out,encoder='hevc_videotoolbox')
+            job=self.e.enqueue([str(self.a)],self.out)
+            self.assertEqual(job['encoder'],'libx265')
+            self.assertEqual(self.e.snapshot()['platform'],'win32')
     def test_scan_and_candidate(self):
         self.assertEqual(len(self.e.catalog),2); self.assertEqual(self.e.candidates[0]['sequence'],[1,2]); self.assertTrue(self.e.candidates[0]['consecutive'])
     def test_output_and_state_separation(self):

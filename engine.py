@@ -1,6 +1,6 @@
 """Lecture Safe: immutable-source, single-worker FFmpeg job engine (Python 3.10+)."""
 from __future__ import annotations
-import csv, hashlib, json, math, os, re, shutil, subprocess, threading, time, uuid
+import csv, hashlib, json, math, os, re, shutil, subprocess, sys, threading, time, uuid
 from pathlib import Path
 
 ENCODERS = ('hevc_videotoolbox', 'libx265', 'hevc_qsv', 'hevc_nvenc')
@@ -87,9 +87,12 @@ class Engine:
         keys = ('codec_type','codec_name','profile','width','height','pix_fmt','r_frame_rate','time_base','sample_rate','channels','channel_layout','extradata_hash')
         return [tuple(s.get(k) for k in keys) for s in row['streams']]
 
-    def enqueue(self, paths, output, encoder='hevc_videotoolbox', bitrate=2500, crf=26, approved=False, sample=None, normalize=False, audio_mode="preserve"):
+    def enqueue(self, paths, output, encoder=None, bitrate=2500, crf=26, approved=False, sample=None, normalize=False, audio_mode="preserve"):
         with self.lock:
             if audio_mode not in ('preserve','stereo','mono'): raise ValueError('사운드는 원본 유지, 스테레오 또는 모노를 선택하세요.')
+            encoder = encoder or ('hevc_videotoolbox' if sys.platform=='darwin' else 'libx265')
+            if encoder=='hevc_videotoolbox' and sys.platform!='darwin':
+                raise ValueError('VideoToolbox는 Mac 전용입니다. Windows에서는 libx265 또는 hevc_qsv를 선택하고 작업을 새로 추가하세요.')
             if encoder not in ENCODERS: raise ValueError('지원하지 않는 인코더')
             bitrate = int(bitrate); crf = int(crf)
             if not 100 <= bitrate <= 100000 or not 0 <= crf <= 51: raise ValueError('비트레이트 100–100000 kbps, CRF 0–51')
@@ -359,4 +362,4 @@ class Engine:
                 if j['status']=='done':
                     pending = sum(k['duration'] for k in self.jobs if k['status'] in ('pending','interrupted') and (k['encoder'],k['bitrate'],k['crf'],k.get('audio_mode','preserve'))==(j['encoder'],j['bitrate'],j['crf'],j.get('audio_mode','preserve')))
                     estimates.append({'reference':j['id'],'encoder':j['encoder'],'speed':j['speed'],'validation_hours_per_media_hour':j['validation_seconds']/j['duration'],'remaining_encode_hours':pending/j['speed']/3600,'remaining_validation_hours':pending*j['validation_seconds']/j['duration']/3600,'note':'동일 설정 기준, 내용·해상도·발열·디스크에 따라 달라짐'})
-            return json.loads(json.dumps({'catalog':self.catalog,'candidates':self.candidates,'jobs':self.jobs,'progress':self.progress,'message':self.message,'estimates':estimates,'running':bool(self.worker and self.worker.is_alive())}))
+            return json.loads(json.dumps({'platform':sys.platform,'catalog':self.catalog,'candidates':self.candidates,'jobs':self.jobs,'progress':self.progress,'message':self.message,'estimates':estimates,'running':bool(self.worker and self.worker.is_alive())}))
