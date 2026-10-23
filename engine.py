@@ -2,6 +2,7 @@
 from __future__ import annotations
 import csv, hashlib, json, math, os, re, shutil, subprocess, sys, threading, time, uuid
 from pathlib import Path
+from timing import profile as timing_profile, estimate as time_estimate, sum_estimates, history_index
 
 ENCODERS = ('hevc_videotoolbox', 'libx265', 'hevc_qsv', 'hevc_nvenc')
 def process_options():
@@ -29,14 +30,70 @@ class Engine:
         self.ffprobe = ffprobe or os.environ.get('FFPROBE', 'ffprobe')
         self.lock = threading.RLock(); self.stop = threading.Event(); self.worker = None
         self.nvidia_check = {}; self.proc = None; self.progress = {}; self.message = ''; self.catalog = []; self.candidates = []
+        self._clock=None
+        self.timing_db=self.root/'timing.json'
+        self.time_history=json.loads(self.timing_db.read_text(encoding='utf-8')) if self.timing_db.exists() else []
         self.db = self.root / 'queue.json'
         self.jobs = json.loads(self.db.read_text(encoding='utf-8')) if self.db.exists() else []
+        recorded={r['job_id'] for r in self.time_history}
+        for r in self.time_history:
+            if r.get('status') in ('encoding','validating','comparing'):
+                r.update(status='interrupted',approximate=True)
         for j in self.jobs:
-            if j['status'] in ('encoding', 'validating'): j['status'] = 'interrupted'
+            if 'elapsed_seconds' not in j:
+                j['elapsed_seconds']=sum(j.get(k,0) for k in ('encode_seconds','validation_seconds','compare_seconds'))
+                if j['elapsed_seconds']:j['timing_approximate']=True
+            if j['id'] not in recorded and j['elapsed_seconds']>0:
+                self.time_history.append(dict(job_id=j['id'],elapsed_seconds=j['elapsed_seconds'],status=j['status'],approximate=True,profile=timing_profile(j),duration=j['duration'],sample=j.get('sample'),**{k:j[k] for k in ('encode_seconds','validation_seconds','compare_seconds') if k in j}))
+            if j['status'] in ('encoding', 'validating'):
+                j['status']='interrupted';j['timing_approximate']=True
         self.save()
 
     def save(self):
-        with self.lock: atomic_json(self.db, self.jobs)
+        with self.lock:
+            self._update_clock()
+            atomic_json(self.db, self.jobs)
+            atomic_json(self.timing_db,self.time_history)
+
+    def _update_clock(self):
+        if self._clock:
+            c=self._clock;elapsed=max(0,time.monotonic()-c['start'])
+            c['job']['elapsed_seconds']=c['base']+elapsed
+            c['entry']['elapsed_seconds']=elapsed
+
+    def _phase(self,phase):
+        if self._clock:self._clock.update(phase=phase,phase_start=time.monotonic())
+        self.progress.pop('remaining_seconds',None)
+
+    def estimate_selection(self,paths,encoder=None,bitrate=2500,crf=26,audio_mode='preserve',merge=False,normalize=False):
+        with self.lock:
+            paths=[str(Path(p).resolve()) for p in paths]
+            rows={r['path']:r for r in self.catalog if 'error' not in r}
+            if any(p not in rows for p in paths):raise ValueError('분석한 파일을 선택하세요.')
+            sources=[rows[p] for p in dict.fromkeys(paths)]
+            groups=[sources] if merge and sources else [[r] for r in sources]
+            plans=[dict(sources=g,duration=sum(r['duration'] for r in g),encoder=encoder or ('hevc_videotoolbox' if sys.platform=='darwin' else 'libx265'),bitrate=int(bitrate),crf=int(crf),audio_mode=audio_mode,normalization=bool(merge and normalize),sample=None) for g in groups]
+            index=history_index(self.time_history)
+            estimates=[time_estimate(j,index) for j in plans]
+            return dict(sum_estimates(estimates),estimates=estimates,duration=sum(r['duration'] for r in sources))
+
+    def job_timing(self,j,index=None):
+        e=time_estimate(j,self.time_history if index is None else index)
+        result={'estimate':e,'elapsed_seconds':j.get('elapsed_seconds',0),'approximate':j.get('timing_approximate',False)}
+        active=self._clock and self._clock['job']['id']==j['id']
+        if active:
+            c=self._clock;phase=c['phase'];phase_elapsed=max(0,time.monotonic()-c['phase_start'])
+            result.update(attempt_seconds=max(0,time.monotonic()-c['start']),phase=phase)
+            live=self.progress.get('remaining_seconds')
+            if e['known']:
+                if phase=='encoding':remaining=(live if live is not None and not j.get('normalization') else max(0,e['encode_seconds']-phase_elapsed))+e['validation_seconds']+e['compare_seconds']
+                elif phase=='validating':remaining=(live if live is not None else max(0,e['validation_seconds']-phase_elapsed))+e['compare_seconds']
+                else:remaining=max(0,e['compare_seconds']-phase_elapsed)
+                result['remaining_seconds']=remaining
+            elif live is not None and phase=='validating' and not j.get('sample'):result['remaining_seconds']=live
+            elif live is not None:result['stage_remaining_seconds']=live
+        elif j['status'] in ('pending','interrupted') and e['known']:result['remaining_seconds']=e['total_seconds']
+        return result
 
     def probe(self, path):
         p = subprocess.run([self.ffprobe, '-v', 'error', '-show_format', '-show_streams', '-show_data_hash', 'sha256', '-of', 'json', str(path)], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=120, **process_options())
@@ -244,14 +301,19 @@ class Engine:
                 if self.stop.is_set(): raise Stopped()
                 p = subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=err,text=True,encoding='utf-8',errors='replace',**process_options())
                 self.proc = p
-            values = {}
+            values = {};process_started=time.monotonic();checkpoint=process_started
             try:
                 for line in p.stdout:
                     if self.stop.is_set(): break
                     k,_,v = line.strip().partition('=')
                     values[k] = v
                     if k=='out_time_us' and total and re.fullmatch(r'-?\d+', v):
-                        with self.lock: self.progress['percent'] = min(99.9,max(0,float(v)/1e6/total*100))
+                        with self.lock:
+                            fraction=max(0,min(1,float(v)/1e6/total))
+                            self.progress['percent']=min(99.9,fraction*100)
+                            elapsed=time.monotonic()-process_started
+                            if fraction>.005 and elapsed>1:self.progress['remaining_seconds']=elapsed/fraction*(1-fraction)
+                            if time.monotonic()-checkpoint>=5:self.save();checkpoint=time.monotonic()
                     if k=='speed':
                         self.progress['speed'] = v
                         current = next((j for j in self.jobs if j['id']==self.progress.get('id')), None)
@@ -312,6 +374,12 @@ class Engine:
             if self.stop.is_set(): break
             if j['status'] not in ('pending','interrupted'): continue
             part = Path(j['output']+'.partial'); log = self.root/(j['id']+'.log')
+            with self.lock:
+                j.update(started_at=time.time(),finished_at=None,attempts=j.get('attempts',0)+1)
+                entry={'job_id':j['id'],'started_at':j['started_at'],'status':'encoding','elapsed_seconds':0}
+                self.time_history.append(entry)
+                self._clock={'job':j,'entry':entry,'start':time.monotonic(),'base':j.get('elapsed_seconds',0),'phase':'encoding','phase_start':time.monotonic()}
+                for key in ('encode_seconds','validation_seconds','compare_seconds'):j.pop(key,None)
             try:
                 for r in j['sources']:
                     if fingerprint(r['path']) != {k:r[k] for k in ('size','mtime_ns')}: raise ValueError('분석 이후 원본이 변경되었습니다. 다시 분석하세요.')
@@ -319,18 +387,20 @@ class Engine:
                 if part.exists(): part.unlink() # only this app-owned partial, never sources
                 self.check_space(j)
                 j.pop('error',None)
-                j['status']='encoding'; self.progress={'id':j['id'],'percent':0}; self.save()
+                j['status']='encoding'; self._phase('encoding'); self.progress={'id':j['id'],'percent':0}; self.save()
                 started = time.monotonic()
                 if j.get('normalization'): self.normalized_merge(j,part,log)
                 else: self.run_process(self.command(j,part),log,j['duration'])
                 j['encode_seconds'] = time.monotonic()-started
-                j['status']='validating'; self.save()
+                j['status']='validating'; self._phase('validating'); self.save()
                 started = time.monotonic(); result = self.validate(j,part,log)
                 j['validation_seconds'] = time.monotonic()-started
                 if j['sample']:
+                    self._phase('comparing');comparison_started=time.monotonic()
                     try: self.compare(j,part,log)
                     except Stopped: raise
                     except Exception as e: j['comparison_error']=str(e)
+                    finally:j['compare_seconds']=time.monotonic()-comparison_started
                 for r in j['sources']:
                     if fingerprint(r['path']) != {k:r[k] for k in ('size','mtime_ns')}: raise ValueError('처리 중 원본 변경 감지')
                 # link is exclusive and atomic; no overwriting a file that appeared meanwhile.
@@ -346,7 +416,13 @@ class Engine:
                 j['error']=str(e)
                 with log.open('a',encoding='utf-8') as f: f.write('\n'+repr(e)+'\n')
             finally:
-                self.save(); self.report()
+                with self.lock:
+                    self._update_clock()
+                    j['finished_at']=time.time()
+                    entry.update(status=j['status'],finished_at=j['finished_at'])
+                    if j['status']=='done':entry.update(profile=timing_profile(j),duration=j['duration'],sample=j.get('sample'),**{k:j[k] for k in ('encode_seconds','validation_seconds','compare_seconds') if k in j})
+                    self._clock=None
+                    self.save(); self.report()
         self.progress={}
 
     def retry(self,jid):
@@ -374,7 +450,7 @@ class Engine:
     def report(self):
         with self.lock:
             path = self.root/'results.csv'; tmp=self.root/'results.csv.tmp'
-            keys = ['id','status','output','encoder','audio_mode','duration','encode_seconds','validation_seconds','speed','result_bytes','result_duration','verified','error']
+            keys = ['id','status','output','encoder','audio_mode','duration','started_at','finished_at','attempts','elapsed_seconds','encode_seconds','validation_seconds','compare_seconds','speed','result_bytes','result_duration','verified','error']
             with tmp.open('w',newline='',encoding='utf-8-sig') as f:
                 w=csv.DictWriter(f,fieldnames=keys,extrasaction='ignore'); w.writeheader()
                 for j in self.jobs: w.writerow(j)
@@ -383,9 +459,26 @@ class Engine:
 
     def snapshot(self):
         with self.lock:
-            estimates = []
+            self._update_clock()
+            estimates=[];legacy_refs={};pending_totals={}
             for j in self.jobs:
-                if j['status']=='done':
-                    pending = sum(k['duration'] for k in self.jobs if k['status'] in ('pending','interrupted') and (k['encoder'],k['bitrate'],k['crf'],k.get('audio_mode','preserve'))==(j['encoder'],j['bitrate'],j['crf'],j.get('audio_mode','preserve')))
-                    estimates.append({'reference':j['id'],'encoder':j['encoder'],'speed':j['speed'],'validation_hours_per_media_hour':j['validation_seconds']/j['duration'],'remaining_encode_hours':pending/j['speed']/3600,'remaining_validation_hours':pending*j['validation_seconds']/j['duration']/3600,'note':'동일 설정 기준, 내용·해상도·발열·디스크에 따라 달라짐'})
-            return json.loads(json.dumps({'platform':sys.platform,'nvidia_check':self.nvidia_check,'catalog':self.catalog,'candidates':self.candidates,'jobs':self.jobs,'progress':self.progress,'message':self.message,'estimates':estimates,'running':bool(self.worker and self.worker.is_alive())}))
+                key=(j['encoder'],j['bitrate'],j['crf'],j.get('audio_mode','preserve'))
+                if j['status'] in ('pending','interrupted'):pending_totals[key]=pending_totals.get(key,0)+j['duration']
+                if j['status']=='done' and j.get('speed',0)>0 and j.get('duration',0)>0 and 'validation_seconds' in j:legacy_refs[key]=j
+            for key,j in legacy_refs.items():
+                pending=pending_totals.get(key,0)
+                estimates.append({'reference':j['id'],'encoder':j['encoder'],'speed':j['speed'],'validation_hours_per_media_hour':j['validation_seconds']/j['duration'],'remaining_encode_hours':pending/j['speed']/3600,'remaining_validation_hours':pending*j['validation_seconds']/j['duration']/3600,'note':'동일 설정 기준, 내용·해상도·발열·디스크에 따라 달라짐'})
+            index=history_index(self.time_history)
+            jobs=json.loads(json.dumps(self.jobs))
+            wait=0;wait_known=True
+            for j in jobs:
+                t=j['timing']=self.job_timing(j,index)
+                if j['status'] in ('pending','interrupted','encoding','validating'):
+                    if wait_known:t['wait_seconds']=wait
+                    if 'remaining_seconds' in t:
+                        wait+=t['remaining_seconds']
+                        if wait_known:t['queue_finish_seconds']=wait
+                    else:wait_known=False
+            remaining=[({'known':True,'total_seconds':j['timing']['remaining_seconds']} if 'remaining_seconds' in j['timing'] else {'known':False}) for j in jobs if j['status'] in ('pending','interrupted','encoding','validating')]
+            summary=dict(sum_estimates(remaining),completed=sum(j['status']=='done' for j in jobs),completed_seconds=sum(j.get('elapsed_seconds',0) for j in jobs if j['status']=='done'),queue_elapsed_seconds=sum(j.get('elapsed_seconds',0) for j in jobs),history_seconds=sum(r.get('elapsed_seconds',0) for r in self.time_history),history_attempts=len(self.time_history),history_approximate=any(r.get('approximate') for r in self.time_history))
+            return json.loads(json.dumps({'platform':sys.platform,'nvidia_check':self.nvidia_check,'catalog':self.catalog,'candidates':self.candidates,'jobs':jobs,'timing_summary':summary,'progress':self.progress,'message':self.message,'estimates':estimates,'running':bool(self.worker and self.worker.is_alive())}))

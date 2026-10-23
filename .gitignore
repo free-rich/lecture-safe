@@ -50,3 +50,6 @@ frozen-audio-results.json
 
 # Original application icon assets
 !assets/lecture-safe.png
+
+# Local measured processing history
+timing.json

@@ -40,6 +40,7 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
                 if not 0<length<1000000: raise ValueError('요청 크기 초과')
                 data=json.loads(self.rfile.read(length))
                 path=urlparse(self.path).path
+                if path=='/estimate':return self.send(engine.estimate_selection(**data))
                 if path=='/stop': engine.halt(); return self.send({'ok':True})
                 if path=='/start':
                     if busy.locked(): raise ValueError('분석/도구 확인 중입니다.')

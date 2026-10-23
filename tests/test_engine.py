@@ -2,7 +2,7 @@ import hashlib, json, os, shutil, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from engine import Engine
+from engine import Engine, Stopped
 
 FF=os.environ.get('FFMPEG','ffmpeg'); FP=os.environ.get('FFPROBE','ffprobe')
 class Safety(unittest.TestCase):
@@ -78,8 +78,25 @@ class Safety(unittest.TestCase):
         self.run_jobs(); self.assertEqual(j['status'],'done',j); self.assertAlmostEqual(j['result_duration'],8.042,delta=0.4)
     def test_preview_compare_estimate(self):
         j=self.add(sample=[1,2]); self.run_jobs(); self.assertEqual(j['status'],'done',j)
+        self.assertEqual(j['attempts'],1)
+        self.assertGreaterEqual(j['elapsed_seconds'],j['encode_seconds']+j['validation_seconds']+j['compare_seconds'])
+        estimate=self.e.estimate_selection([str(self.a)],encoder='libx265')
+        self.assertTrue(estimate['known'])
+        self.assertAlmostEqual(estimate['known_seconds'],(j['encode_seconds']+j['validation_seconds'])*j['sources'][0]['duration']/j['duration'],places=5)
         self.assertNotIn('comparison_error',j,j); self.assertTrue(0<j['ssim']<=1)
         self.assertTrue((self.e.root/(j['id']+'-source.png')).exists()); self.assertTrue(self.e.snapshot()['estimates'])
+    def test_retry_preserves_processing_history(self):
+        j=self.add()
+        with patch.object(self.e,'run_process',side_effect=Stopped()):self.run_jobs()
+        self.assertEqual(j['status'],'interrupted');first=j['elapsed_seconds']
+        self.e.retry(j['id']);self.run_jobs()
+        self.assertEqual(j['status'],'done');self.assertEqual(j['attempts'],2)
+        self.assertGreater(j['elapsed_seconds'],first)
+        self.assertEqual(len(self.e.time_history),2)
+        self.assertAlmostEqual(j['elapsed_seconds'],sum(r['elapsed_seconds'] for r in self.e.time_history),places=4)
+        summary=self.e.snapshot()['timing_summary']
+        self.assertAlmostEqual(summary['completed_seconds'],j['elapsed_seconds'])
+        self.assertGreater(j['finished_at'],j['started_at'])
     def test_space_guard(self):
         with patch('engine.shutil.disk_usage',return_value=type('Space',(),{'free':1})()):
             with self.assertRaisesRegex(ValueError,'공간 부족'): self.add()
