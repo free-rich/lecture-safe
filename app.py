@@ -52,13 +52,14 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
                 if path=='/enqueue':
                     if busy.locked(): raise ValueError('분석 중입니다.')
                     return self.send(engine.enqueue(**data))
-                if path in ('/scan','/capabilities','/check-nvidia','/analyze-tail','/analyze-tails'):
+                if path in ('/scan','/capabilities','/check-nvidia','/check-encoder','/analyze-tail','/analyze-tails'):
                     if engine.snapshot()['running'] or not busy.acquire(blocking=False): raise ValueError('다른 작업이 진행 중입니다.')
                     def run():
                         try:
                             if path=='/scan': engine.scan(data['folder'],data.get('output'))
                             elif path=='/analyze-tails':engine.analyze_tails(**data)
                             elif path=='/analyze-tail':engine.analyze_tail(**data)
+                            elif path=='/check-encoder':engine.check_encoder(**data)
                             elif path=='/check-nvidia': engine.check_nvidia(data.get('gpu_index'))
                             else: engine.message='빌드에 포함된 인코더 (장치 사용 가능 여부는 미리보기로 확인): '+', '.join(engine.capabilities())
                         except Exception as e: engine.message='실패: '+str(e)

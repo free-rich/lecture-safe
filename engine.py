@@ -3,11 +3,12 @@ from __future__ import annotations
 import csv, hashlib, json, math, os, re, shutil, subprocess, sys, threading, time, uuid
 from pathlib import Path
 from environment import environment, storage_id
+from codec_presets import SPECS, spec as codec_spec, settings as codec_settings, video_options, profiles as codec_profiles
 from naming import stem_for, allocate, occupied_names
 from editing import apply_ranges, kept_duration, analyze as analyze_tail_media
 from timing import profile as timing_profile, estimate as time_estimate, sum_estimates, history_index
 
-ENCODERS = ('hevc_videotoolbox', 'libx265', 'hevc_qsv', 'hevc_nvenc')
+ENCODERS = tuple(SPECS)
 def process_options():
     return {'creationflags':subprocess.CREATE_NO_WINDOW} if os.name=='nt' else {}
 
@@ -32,6 +33,7 @@ class Engine:
         self.ffmpeg = ffmpeg or os.environ.get('FFMPEG', 'ffmpeg')
         self.ffprobe = ffprobe or os.environ.get('FFPROBE', 'ffprobe')
         self.lock = threading.RLock(); self.stop = threading.Event(); self.worker = None
+        self.encoder_checks={};self._encoder_profiles=None
         self.nvidia_check = {}; self.proc = None; self.progress = {}; self.message = ''; self.catalog = []; self.candidates = []
         self.environment=environment(self.root,self.ffmpeg)
         self.tail_db=self.root/'tail-checks.json'
@@ -74,14 +76,18 @@ class Engine:
         if self._clock:self._clock.update(phase=phase,phase_start=time.monotonic())
         self.progress.pop('remaining_seconds',None)
 
-    def estimate_selection(self,paths,encoder=None,bitrate=2500,crf=26,audio_mode='preserve',merge=False,normalize=False,cuts=None,gpu_index=None,output=None):
+    def estimate_selection(self,paths,encoder=None,bitrate=None,crf=None,audio_mode='preserve',merge=False,normalize=False,cuts=None,gpu_index=None,output=None,preset=None,prores_profile=2):
         with self.lock:
             paths=[str(Path(p).resolve()) for p in paths]
             rows={r['path']:r for r in self.catalog if 'error' not in r}
             if any(p not in rows for p in paths):raise ValueError('분석한 파일을 선택하세요.')
             sources=apply_ranges([rows[p] for p in dict.fromkeys(paths)],{str(Path(k).resolve()):v for k,v in (cuts or {}).items()},require_approval=False)
             groups=[sources] if merge and sources else [[r] for r in sources]
-            plans=[dict(sources=g,duration=sum(kept_duration(r) for r in g),encoder=encoder or ('hevc_videotoolbox' if sys.platform=='darwin' else 'libx265'),bitrate=int(bitrate),crf=int(crf),audio_mode=audio_mode,normalization=bool(merge and normalize),sample=None,environment_id=self.environment['id'],gpu_index=self.gpu_index(gpu_index) if encoder=='hevc_nvenc' else None,storage_id=storage_id(output)) for g in groups]
+            encoder=encoder or ('hevc_videotoolbox' if sys.platform=='darwin' else 'libx265')
+            selected_opts=codec_settings(encoder,bitrate,crf,preset,prores_profile)
+            bitrate=selected_opts['bitrate'];crf=selected_opts['crf']
+            plans=[dict(sources=g,duration=sum(kept_duration(r) for r in g),encoder=encoder or ('hevc_videotoolbox' if sys.platform=='darwin' else 'libx265'),bitrate=int(bitrate),crf=int(crf),audio_mode=audio_mode,normalization=bool(merge and normalize),sample=None,environment_id=self.environment['id'],gpu_index=self.gpu_index(gpu_index) if encoder.endswith('_nvenc') else None,storage_id=storage_id(output)) for g in groups]
+            for plan in plans:plan.update(codec_settings(plan['encoder'],bitrate,crf,preset,prores_profile))
             index=history_index(self.time_history)
             estimates=[time_estimate(j,index) for j in plans]
             return dict(sum_estimates(estimates),estimates=estimates,duration=sum(kept_duration(r) for r in sources))
@@ -117,7 +123,7 @@ class Engine:
     def capabilities(self):
         p = subprocess.run([self.ffmpeg, '-hide_banner', '-encoders'], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=20, **process_options())
         if p.returncode: raise ValueError(p.stderr)
-        return [e for e in ENCODERS if re.search(r'\b'+e+r'\b', p.stdout)]
+        return [e for e in ENCODERS if re.search(r'\b'+(codec_spec(e)['ffmpeg'] or e)+r'\b', p.stdout)]
 
     @staticmethod
     def nvenc_options():
@@ -150,6 +156,27 @@ class Engine:
             log.write_text('COMMAND '+json.dumps(command,ensure_ascii=False)+'\n'+str(error),encoding='utf-8')
             result.update(status='failed',message='NVIDIA HEVC 사용 불가 · NVIDIA 그래픽 드라이버와 GPU 지원 여부를 확인하세요. libx265 또는 Intel QSV를 사용할 수 있습니다.',detail=str(error)[-6000:])
         with self.lock:self.nvidia_check=result
+        return result
+
+    def encoder_profiles(self):
+        if self._encoder_profiles is None:self._encoder_profiles=codec_profiles(self.capabilities())
+        return self._encoder_profiles
+
+    def check_encoder(self,encoder,gpu_index=None,prores_profile=2):
+        selected=codec_spec(encoder)
+        if selected['platform'] not in ('all',sys.platform):raise ValueError('현재 OS 전용 인코더가 아닙니다.')
+        if self.worker and self.worker.is_alive():raise ValueError('진행 중 작업 완료 후 사용 검사를 실행하세요.')
+        settings=codec_settings(encoder,prores_profile=prores_profile)
+        gpu=self.gpu_index(gpu_index) if encoder.endswith('_nvenc') else None
+        result={'status':'checking','gpu_index':gpu,'prores_profile':settings['prores_profile']};self.encoder_checks[encoder]=result
+        command=[self.ffmpeg,'-hide_banner','-nostdin','-v','error','-f','lavfi','-i','color=s=640x360:r=24','-frames:v','2','-an',*video_options(dict(settings,encoder=encoder,gpu_index=gpu)),'-f','null','-']
+        try:
+            if not self.encoder_profiles()[encoder]['available']:raise ValueError('이 FFmpeg/OS에 포함되지 않은 인코더입니다.')
+            p=subprocess.run(command,capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=45,**process_options())
+            if p.returncode:raise ValueError(p.stderr[-4000:])
+            result.update(status='passed',message=selected['label']+' 사용 가능')
+        except Exception as error:result.update(status='failed',message=selected['label']+' 사용 불가 · 다른 인코더를 선택하세요.',detail=str(error)[-4000:])
+        self.encoder_checks[encoder]=result
         return result
 
     def analyze_tail(self,path,lookback=1800,min_idle=60,_batch=False):
@@ -242,7 +269,7 @@ class Engine:
             files.extend(Path(parent)/name for name in names if not excluded(Path(parent)/name))
         rows = []
         for p in sorted(files, key=natural):
-            if p.suffix.lower() not in ('.mp4', '.mkv') or not p.is_file(): continue
+            if p.suffix.lower() not in ('.mp4', '.mkv', '.mov', '.webm', '.flv', '.ts', '.m4v') or not p.is_file(): continue
             try: rows.append(self.probe(p))
             except Exception as e: rows.append({'path': str(p), 'error': str(e)})
             self.message = f'분석 {len(rows)}개: {p.name}'
@@ -270,7 +297,7 @@ class Engine:
         keys = ('codec_type','codec_name','profile','width','height','pix_fmt','r_frame_rate','time_base','sample_rate','channels','channel_layout','extradata_hash')
         return [tuple(s.get(k) for k in keys) for s in row['streams']]
 
-    def output_names(self,paths,output,name_template='{name}',merge=False):
+    def output_names(self,paths,output,name_template='{name}',merge=False,encoder=None):
         with self.lock:
             if not paths or len(paths)!=len(set(paths)):raise ValueError('파일을 선택하세요.')
             out=Path(output).expanduser().resolve()
@@ -282,22 +309,23 @@ class Engine:
             resolved=[str(Path(p).resolve()) for p in paths]
             if any(p not in allowed for p in resolved):raise ValueError('분석한 파일만 선택하세요.')
             reserved=[Path(j['output']) for j in self.jobs]
+            extension=codec_spec(encoder or 'libx265')['extension']
             occupied=occupied_names(out,reserved)
             names=[]
             for i,p in enumerate(resolved[:1] if merge else resolved,1):
-                target=allocate(out,stem_for(p,name_template,i,'병합' if merge else '압축'),reserved,occupied)
+                target=allocate(out,stem_for(p,name_template,i,'병합' if merge else '압축',extension),reserved,occupied,extension)
                 reserved.append(target);names.append(target.name)
             return {'names':names[:10],'count':len(names),'truncated':len(names)>10}
 
-    def enqueue(self, paths, output, encoder=None, bitrate=2500, crf=26, approved=False, sample=None, normalize=False, audio_mode="preserve", cuts=None, gpu_index=None, name_template="{name}", name_index=1):
+    def enqueue(self, paths, output, encoder=None, bitrate=None, crf=None, approved=False, sample=None, normalize=False, audio_mode="preserve", cuts=None, gpu_index=None, name_template="{name}", name_index=1,preset=None,prores_profile=2):
         with self.lock:
             if audio_mode not in ('preserve','stereo','mono'): raise ValueError('사운드는 원본 유지, 스테레오 또는 모노를 선택하세요.')
             encoder = encoder or ('hevc_videotoolbox' if sys.platform=='darwin' else 'libx265')
-            if encoder=='hevc_videotoolbox' and sys.platform!='darwin':
+            if 'videotoolbox' in encoder and sys.platform!='darwin':
                 raise ValueError('VideoToolbox는 Mac 전용입니다. Windows에서는 libx265 또는 hevc_qsv를 선택하고 작업을 새로 추가하세요.')
             if encoder not in ENCODERS: raise ValueError('지원하지 않는 인코더')
-            bitrate = int(bitrate); crf = int(crf)
-            if not 100 <= bitrate <= 100000 or not 0 <= crf <= 51: raise ValueError('비트레이트 100–100000 kbps, CRF 0–51')
+            selected=codec_spec(encoder);opts=codec_settings(encoder,bitrate,crf,preset,prores_profile)
+            bitrate=opts['bitrate'];crf=opts['crf']
             if not paths or len(paths) != len(set(paths)): raise ValueError('빈 목록 또는 중복 파일')
             if len(paths)>1 and approved is not True: raise ValueError('순서를 확인하고 병합을 수동 승인해야 합니다.')
             if not str(output).strip(): raise ValueError('출력 폴더를 지정하세요.')
@@ -337,7 +365,7 @@ class Engine:
                 expected['streams'][1].update(codec_name='aac',sample_rate='48000',channels=channels,channel_layout='mono' if channels==1 else 'stereo')
             if any(s['codec_type'] not in ('video','audio','subtitle','attachment') for s in rows[0]['streams']): raise ValueError('데이터 스트림은 지원하지 않습니다. 별도 보존이 필요합니다.')
             if sum(s['codec_type']=='video' for s in rows[0]['streams']) != 1: raise ValueError('단일 영상 스트림만 지원합니다.')
-            if any(s.get('color_transfer') in ('smpte2084','arib-std-b67') or '10' in s.get('pix_fmt','') or '12' in s.get('pix_fmt','') for r in rows for s in r['streams'] if s['codec_type']=='video'): raise ValueError('HDR/10-bit 이상 영상은 현재 지원하지 않습니다. 원본을 보존하세요.')
+            if any(s.get('color_transfer') in ('smpte2084','arib-std-b67')  for r in rows for s in r['streams'] if s['codec_type']=='video'): raise ValueError('HDR 원본은 자동 색 변환 없이 처리할 수 없습니다. 원본을 보존하세요.')
             if audio_mode!='preserve':
                 expected = expected or json.loads(json.dumps(rows[0]))
                 for stream in expected['streams']:
@@ -346,6 +374,11 @@ class Engine:
                 expected=expected or json.loads(json.dumps(rows[0]))
                 for stream in expected['streams']:
                     if stream['codec_type']=='audio':stream['codec_name']='aac'
+            if selected['codec']=='prores':
+                if any(any(t['codec_type'] not in ('video','audio') for t in r['streams']) for r in rows):raise ValueError('ProRes MOV는 영상/오디오만 지원합니다. 자막/첨부를 보존하려면 다른 코덱을 선택하세요.')
+                expected=expected or json.loads(json.dumps(rows[0]))
+                for stream in expected['streams']:
+                    if stream['codec_type']=='audio':stream['codec_name']='pcm_s16le'
             duration = sum(kept_duration(r) for r in rows)
             if sample:
                 if len(rows)!=1: raise ValueError('미리보기는 대표 파일 한 개를 선택하세요.')
@@ -354,8 +387,9 @@ class Engine:
                 duration = length; sample = [start,length]
             out.mkdir(parents=True, exist_ok=True)
             jid = uuid.uuid4().hex[:12]
-            target=allocate(out,stem_for(resolved[0],name_template,name_index,'미리보기' if sample else '병합' if len(rows)>1 else '압축'),[Path(k['output']) for k in self.jobs])
-            j = {'id':jid,'input_root':str(inp),'sources':rows,'output':str(target),'encoder':encoder,'audio_mode':audio_mode,'bitrate':bitrate,'crf':crf,'approved':approved,'normalization':normalization,'expected':expected,'sample':sample,'duration':duration,'status':'pending','created':time.time(),'environment_id':self.environment['id'],'gpu_index':self.gpu_index(gpu_index) if encoder=='hevc_nvenc' else None,'storage_id':storage_id(output)}
+            target=allocate(out,stem_for(resolved[0],name_template,name_index,'미리보기' if sample else '병합' if len(rows)>1 else '압축',selected['extension']),[Path(k['output']) for k in self.jobs],extension=selected['extension'])
+            j = {'id':jid,'input_root':str(inp),'sources':rows,'output':str(target),'encoder':encoder,'audio_mode':audio_mode,'bitrate':bitrate,'crf':crf,'approved':approved,'normalization':normalization,'expected':expected,'sample':sample,'duration':duration,'status':'pending','created':time.time(),'environment_id':self.environment['id'],'gpu_index':self.gpu_index(gpu_index) if encoder.endswith('_nvenc') else None,'storage_id':storage_id(output)}
+            j.update(opts);j['codec']=selected['codec'];j['container']=selected['container']
             j['name_template']=name_template;j['name_index']=name_index
             j['estimate_at_enqueue']=time_estimate(j,self.time_history)
             if j['estimate_at_enqueue']['known']:j['estimated_total_seconds']=j['estimate_at_enqueue']['total_seconds']
@@ -371,7 +405,14 @@ class Engine:
     def estimate_bytes(self,j):
         # CRF has no fixed bitrate: reserve twice source bytes, never promise compression.
         factor = 2 if j.get('normalization') else 1
-        if j['encoder']=='libx265': return factor*max(64*1024**2,int(sum(r['size'] for r in j['sources']) * (j['duration']/sum(r['duration'] for r in j['sources'])) * 2))
+        selected=codec_spec(j['encoder'])
+        if selected['codec']=='prores':
+            from fractions import Fraction
+            video=next(s for s in j['sources'][0]['streams'] if s['codec_type']=='video')
+            fps=float(Fraction(video.get('avg_frame_rate') or video['r_frame_rate']))
+            rate=[45,102,147,220,330,500][j.get('prores_profile',2)]*1e6*video['width']*video['height']/(1920*1080)*fps/30
+            return factor*max(64*1024**2,int(j['duration']*(rate+10000000)/8*1.5))
+        if selected['kind']=='crf': return factor*max(64*1024**2,int(sum(r['size'] for r in j['sources']) * (j['duration']/sum(r['duration'] for r in j['sources'])) * 2))
         audio = sum(float(s.get('bit_rate') or 256000) for s in j['sources'][0]['streams'] if s['codec_type']=='audio')
         return factor*max(int(j['duration']*(j['bitrate']*1000+audio)/8*1.3), int(sum(r['size'] for r in j['sources'])*j['duration']/sum(r['duration'] for r in j['sources'])*2))
 
@@ -399,28 +440,24 @@ class Engine:
         cmd += self.input_args(j)
         if j['sample']: cmd += ['-t',str(j['sample'][1])]
         elif cut:cmd += ['-t',str(kept_duration(cut))]
-        cmd += ['-map','0','-map_metadata','0','-map_chapters','0','-c','copy','-c:v',j['encoder'],'-pix_fmt','yuv420p']
+        cmd += ['-map','0','-map_metadata','0','-map_chapters','0','-c','copy',*video_options(j)]
         if j['sample'] or cut: cmd += ['-c:a','aac','-b:a','192k']
         if j.get('audio_mode') in ('mono','stereo'):
             cmd += ['-c:a','aac','-b:a','96k' if j['audio_mode']=='mono' else '192k','-ar','48000','-ac','1' if j['audio_mode']=='mono' else '2']
         if j.get('_normalize_part'):
             n=j['normalization']
             cmd += ['-vf','setpts=PTS-STARTPTS,setsar='+n.get('sar','1/1')+',fps='+n['fps'],'-r',n['fps'],'-c:a','aac','-b:a','96k' if n['channels']==1 else '192k','-ar',str(n['sample_rate']),'-ac',str(n['channels']),'-af','aresample=async=1:first_pts=0','-color_primaries','bt709','-color_trc','bt709','-colorspace','bt709','-color_range','tv']
-        if j['encoder']=='libx265': cmd += ['-crf',str(j['crf']),'-preset','medium','-x265-params','log-level=error:pools=4']
-        else:
-            cmd += ['-b:v',str(j['bitrate'])+'k']
-            if j['encoder']=='hevc_videotoolbox': cmd += ['-allow_sw','0']
-            if j['encoder']=='hevc_nvenc':
-                cmd += self.nvenc_options()
-                if j.get('gpu_index') is not None:cmd += ['-gpu',str(j['gpu_index'])]
-        return cmd+['-progress','pipe:1','-nostats','-f','matroska',str(part)]
+        if codec_spec(j['encoder'])['codec']=='prores':cmd+=['-c:a','pcm_s16le']
+        container=codec_spec(j['encoder'])['container']
+        if container=='mov':cmd+=['-movflags','+faststart']
+        return cmd+['-progress','pipe:1','-nostats','-f',container,str(part)]
 
     def normalized_merge(self,j,part,log):
         directory=Path(j['output']+'.segments');directory.mkdir(exist_ok=True)
         normalized=[]
         for i,source in enumerate(j['sources']):
             if self.stop.is_set():raise Stopped()
-            clip=directory/(str(i)+'.mkv')
+            clip=directory/(str(i)+'.'+codec_spec(j['encoder'])['extension'])
             if clip.exists():clip.unlink()
             sub=dict(j,sources=[source],sample=None,_normalize_part=True,duration=kept_duration(source))
             self.progress.update(stage=f'형식 통일 {i+1}/{len(j["sources"])}',percent=0)
@@ -430,7 +467,7 @@ class Engine:
             raise ValueError('형식을 통일한 중간 파일의 스트림이 일치하지 않아 병합을 중단했습니다.')
         merge=dict(j,sources=normalized)
         self.progress.update(stage='통일된 파일 병합',percent=0)
-        self.run_process([self.ffmpeg,'-hide_banner','-nostdin','-n','-v','warning',*self.input_args(merge),'-map','0','-c','copy','-progress','pipe:1','-nostats','-f','matroska',str(part)],log,j['duration'])
+        self.run_process([self.ffmpeg,'-hide_banner','-nostdin','-n','-v','warning',*self.input_args(merge),'-map','0','-c','copy','-progress','pipe:1','-nostats','-f',codec_spec(j['encoder'])['container'],str(part)],log,j['duration'])
 
     def run_process(self,cmd,log,total=0):
         with log.open('a', encoding='utf-8') as err:
@@ -478,9 +515,9 @@ class Engine:
         for a,b in zip(src['streams'],info['streams']):
             if a['codec_type']!=b['codec_type']: raise ValueError('스트림 순서/유형 검증 실패')
             if a['codec_type']=='video':
-                if b['codec_name']!='hevc' or (a['width'],a['height'])!=(b['width'],b['height']): raise ValueError('HEVC/해상도 검증 실패')
+                if b['codec_name']!=codec_spec(j['encoder'])['codec'] or (a['width'],a['height'])!=(b['width'],b['height']): raise ValueError('선택 코덱/해상도 검증 실패')
             elif a['codec_type']=='audio' and (a.get('channels'),a.get('sample_rate')) != (b.get('channels'),b.get('sample_rate')): raise ValueError('오디오 채널/샘플레이트 검증 실패')
-            elif ('aac' if j['sample'] and a['codec_type']=='audio' else a['codec_name'])!=b['codec_name']: raise ValueError('보존 스트림 코덱 검증 실패')
+            elif ('aac' if j['sample'] and a['codec_type']=='audio' and codec_spec(j['encoder'])['codec']!='prores' else a['codec_name'])!=b['codec_name']: raise ValueError('보존 스트림 코덱 검증 실패')
         decoded = self.run_process([self.ffmpeg,'-hide_banner','-nostdin','-v','error','-xerror','-err_detect','explode','-i',str(path),'-map','0:v','-map','0:a?','-progress','pipe:1','-nostats','-f','null','-'],log,j['duration'])
         end = decoded.get('out_time_us','N/A')
         if not re.fullmatch(r'-?\d+',end) or float(end)/1e6 < j['duration']-max(1.0,len(j['sources'])*0.25): raise ValueError('디코딩된 실제 끝 시각이 전체 길이보다 짧습니다.')
@@ -548,7 +585,7 @@ class Engine:
                 os.link(part,j['output']); part.unlink()
                 if j.get('normalization'):
                     for i in range(len(j['sources'])):
-                        clip=Path(j['output']+'.segments')/(str(i)+'.mkv')
+                        clip=Path(j['output']+'.segments')/(str(i)+'.'+codec_spec(j['encoder'])['extension'])
                         if clip.exists(): clip.unlink()
                     Path(j['output']+'.segments').rmdir()
                 j.update(status='done',result_bytes=result['size'],result_duration=result['duration'],speed=j['duration']/j['encode_seconds'],verified='duration+streams+full_decode')
@@ -622,4 +659,4 @@ class Engine:
                     else:wait_known=False
             remaining=[({'known':True,'total_seconds':j['timing']['remaining_seconds']} if 'remaining_seconds' in j['timing'] else {'known':False}) for j in jobs if j['status'] in ('pending','interrupted','encoding','validating')]
             summary=dict(sum_estimates(remaining),completed=sum(j['status']=='done' for j in jobs),completed_seconds=sum(j.get('elapsed_seconds',0) for j in jobs if j['status']=='done'),queue_elapsed_seconds=sum(j.get('elapsed_seconds',0) for j in jobs),history_seconds=sum(r.get('elapsed_seconds',0) for r in self.time_history),history_attempts=len(self.time_history),history_approximate=any(r.get('approximate') for r in self.time_history))
-            return json.loads(json.dumps({'platform':sys.platform,'nvidia_check':self.nvidia_check,'environment':self.environment,'tail_checks':self.tail_checks,'tail_batch':self.tail_batch,'catalog':self.catalog,'candidates':self.candidates,'jobs':jobs,'timing_summary':summary,'progress':self.progress,'message':self.message,'estimates':estimates,'running':bool(self.worker and self.worker.is_alive())}))
+            return json.loads(json.dumps({'platform':sys.platform,'encoder_profiles':self.encoder_profiles(),'encoder_checks':self.encoder_checks,'nvidia_check':self.nvidia_check,'environment':self.environment,'tail_checks':self.tail_checks,'tail_batch':self.tail_batch,'catalog':self.catalog,'candidates':self.candidates,'jobs':jobs,'timing_summary':summary,'progress':self.progress,'message':self.message,'estimates':estimates,'running':bool(self.worker and self.worker.is_alive())}))

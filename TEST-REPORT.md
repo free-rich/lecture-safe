@@ -86,3 +86,13 @@ Windows CI run 39700927672 completed successfully: all 33 Python tests passed on
 - Mac Python 63개, JS 8개 및 구문 검사 통과. 원본 날짜/한글 이름, 사용자 규칙, 중복·예약·대소문자·부분 파일, 잘못된 규칙 및 실제 변환/병합/원본 불변 포함.
 - 별도 합성 영상 UI에서 기존 동명 파일을 보존하고 'AI 마케팅 강의 (2).mkv'와 'AI 마케팅 강의_압축완료.mkv' 두 결과를 생성해 모두 duration+streams+full_decode 통과. 직접 지정한 이름의 등록 전 표시도 확인.
 - Mac 독립앱 빌드/서명/실제 Cocoa GUI 및 이름 필드 검사 통과. Windows CI 39923116957의 테스트/설치 검증 기록 참조. 개인 영상과 기존 실행 중 작업은 사용·변경하지 않음.
+
+## 2026-10-23 — OBS 영상 코덱 계열과 자동 설정
+
+- 중앙 codec_presets.py로 코덱/FFmpeg 구현/OS/기본 비트레이트·CRF/속도/픽셀 형식/컨테이너를 공유. Mac VT H.264 HW/SW, HEVC HW, ProRes HW/SW, x264/x265, AOM/SVT AV1, FFmpeg ProRes. Windows NVENC/QSV/AMF의 H.264/HEVC/AV1은 빌드별 표시와 실제 장치 검사로 판단. 실제 Windows GPU 성능/호환 여부는 이 Mac에서 측정하지 않음.
+- 선택 시 맞는 컨트롤/기본값으로 전환하며 2프레임 합성 사용 검사. 빠른 전환 시 검사 요청을 이어 처리하고 이전 코덱 결과를 현재 결과처럼 표시하지 않음. HW는 software fallback 금지, VT SW는 software 강제.
+- ProRes MOV/PCM, Proxy/LT/422/HQ/4444/XQ, 프로파일별 공간 추정, MOV 이름/중간 병합/최종 검사 지원. H.264/HEVC/AV1은 MKV/SDR 8-bit, SDR 10-bit 입력은 변환하며 HDR 자동 톤매핑은 거부. ProRes MOV 자막/첨부 구성은 유실 대신 등록 거부.
+- Python 67개, JS 8개/구문 검사 통과. 새로운 H.264/AV1/ProRes software 실제 roundtrip, ProRes 편집 병합·MOV 입력, 플랫폼/인코더 옵션 포함.
+- Mac M4 실제 인코더 10종과 ProRes 3개 구현 × 6개 프로파일 포함 총 25개 합성 영상 변환 모두 duration+streams+full_decode 및 원본 SHA 불변 통과. VT ProRes 프로파일의 실제 결과 Proxy/LT/Standard/HQ/4444/XQ, 422 10-bit 및 4444 12-bit 표시 확인.
+- 실제 UI에서 H.264 비트레이트 6000, AOM AV1 CRF32/cpu-used6, ProRes HQ 프로파일/PCM/MOV 자동 전환과 실제 MOV 변환·전체 디코딩 확인. Mac 최종 독립앱 빌드/서명/네이티브 GUI 및 새 컨트롤 확인. Windows 최종 CI 39941497705 기록 참조.
+- 기존 원본·대기열·진행 중 작업을 변경하거나 재시작하지 않음. 개인 영상은 사용하지 않았음.

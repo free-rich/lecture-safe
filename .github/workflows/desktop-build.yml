@@ -2,7 +2,7 @@ name: Desktop builds
 on:
   workflow_dispatch:
   push:
-    branches: [feature/desktop-audio-modes, feature/batch-tail-check, feature/nested-output-folders, feature/readable-output-names]
+    branches: [feature/desktop-audio-modes, feature/batch-tail-check, feature/nested-output-folders, feature/readable-output-names, feature/codec-presets]
 permissions:
   contents: read
 jobs:
