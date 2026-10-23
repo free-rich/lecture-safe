@@ -90,3 +90,5 @@ Open a pull request for review when requested. Keep the default branch runnable.
 Windows 기본 인코더는 libx265이며 VideoToolbox 선택은 UI 및 작업 추가 시 차단합니다. QSV/NVENC는 장치별 미리보기로 확인합니다.
 
 Windows desktop uses bundled PySide6/Qt WebEngine, not Python.NET/WinForms. Keep CLR excluded from packaged output. Both backend and native GUI smoke checks must pass. macOS retains Cocoa. Icon resources are in assets; Pillow is only needed to regenerate them.
+
+NVIDIA check runs generated 720p frames through the bundled hevc_nvenc with a timeout, logs failures and exposes results via snapshot. It shares the server's analysis mutex and cannot run during encoding. NVENC jobs use p4 with HEVC B frames disabled for Pascal compatibility; decoding remains FFmpeg's default CPU path.

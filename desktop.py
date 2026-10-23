@@ -69,8 +69,8 @@ def main():
             if not loaded.wait(45):raise RuntimeError('GUI page did not load')
             deadline=time.monotonic()+15
             while True:
-                info=window.evaluate_js("({title:document.title,encoder:document.getElementById('encoder').value,bridge:!!(window.pywebview&&window.pywebview.api&&window.pywebview.api.choose_folder),dashboard:typeof enqueue==='function'})")
-                if info and info.get('bridge') and info.get('dashboard') and (sys.platform!='win32' or info.get('encoder')=='libx265'):break
+                info=window.evaluate_js("({title:document.title,encoder:document.getElementById('encoder').value,bridge:!!(window.pywebview&&window.pywebview.api&&window.pywebview.api.choose_folder),dashboard:typeof enqueue==='function',nvidiaButton:!!document.getElementById('checkNvidia'),nvencOption:!!document.querySelector('option[value=hevc_nvenc]')})")
+                if info and info.get('bridge') and info.get('dashboard') and info.get('nvidiaButton') and info.get('nvencOption') and (sys.platform!='win32' or info.get('encoder')=='libx265'):break
                 if time.monotonic()>deadline:raise RuntimeError('GUI bridge/dashboard did not initialize: '+repr(info))
                 time.sleep(.25)
             if sys.platform=='win32' and 'clr' in sys.modules:raise RuntimeError('Unexpected CLR dependency')

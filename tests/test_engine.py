@@ -33,6 +33,34 @@ class Safety(unittest.TestCase):
             job=self.e.enqueue([str(self.a)],self.out)
             self.assertEqual(job['encoder'],'libx265')
             self.assertEqual(self.e.snapshot()['platform'],'win32')
+    def test_nvenc_driver_check_and_command(self):
+        fake=subprocess.CompletedProcess([],0,'','')
+        with patch.object(self.e,'capabilities',return_value=['hevc_nvenc']), patch('engine.subprocess.run',return_value=fake) as run:
+            result=self.e.check_nvidia()
+        self.assertEqual(result['status'],'passed')
+        args=run.call_args.args[0]
+        self.assertIn('lavfi',args); self.assertNotIn(str(self.a),args)
+        self.assertEqual(args[args.index('-bf')+1],'0')
+        self.assertEqual(run.call_args.kwargs['timeout'],30)
+        job=self.e.enqueue([str(self.a)],self.out,encoder='hevc_nvenc',sample=[0,1])
+        cmd=self.e.command(job,self.out/'test.partial')
+        self.assertIn('hevc_nvenc',cmd);self.assertNotIn('-allow_sw',cmd)
+        self.assertEqual(cmd[cmd.index('-bf')+1],'0')
+        self.assertEqual(cmd[cmd.index('-preset')+1],'p4')
+    def test_nvenc_check_failure_and_timeout(self):
+        for failure in [subprocess.CompletedProcess([],1,'','Driver does not support required NVENC API'),subprocess.TimeoutExpired('ffmpeg',30)]:
+            kwargs={'side_effect':failure} if isinstance(failure,Exception) else {'return_value':failure}
+            with patch.object(self.e,'capabilities',return_value=['hevc_nvenc']),patch('engine.subprocess.run',**kwargs):
+                result=self.e.check_nvidia()
+            self.assertEqual(result['status'],'failed')
+            self.assertTrue(Path(result['log']).is_file())
+            self.assertIn('detail',self.e.snapshot()['nvidia_check'])
+            self.assertEqual(self.e.jobs,[])
+    def test_nvenc_check_missing_and_busy(self):
+        with patch.object(self.e,'capabilities',return_value=[]),patch('engine.subprocess.run') as run:
+            self.assertEqual(self.e.check_nvidia()['status'],'failed');run.assert_not_called()
+        self.e.worker=type('Busy',(),{'is_alive':lambda self:True})()
+        with self.assertRaisesRegex(ValueError,'완료 후'):self.e.check_nvidia()
     def test_scan_and_candidate(self):
         self.assertEqual(len(self.e.catalog),2); self.assertEqual(self.e.candidates[0]['sequence'],[1,2]); self.assertTrue(self.e.candidates[0]['consecutive'])
     def test_output_and_state_separation(self):

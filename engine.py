@@ -28,7 +28,7 @@ class Engine:
         self.ffmpeg = ffmpeg or os.environ.get('FFMPEG', 'ffmpeg')
         self.ffprobe = ffprobe or os.environ.get('FFPROBE', 'ffprobe')
         self.lock = threading.RLock(); self.stop = threading.Event(); self.worker = None
-        self.proc = None; self.progress = {}; self.message = ''; self.catalog = []; self.candidates = []
+        self.nvidia_check = {}; self.proc = None; self.progress = {}; self.message = ''; self.catalog = []; self.candidates = []
         self.db = self.root / 'queue.json'
         self.jobs = json.loads(self.db.read_text(encoding='utf-8')) if self.db.exists() else []
         for j in self.jobs:
@@ -51,6 +51,31 @@ class Engine:
         p = subprocess.run([self.ffmpeg, '-hide_banner', '-encoders'], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=20, **process_options())
         if p.returncode: raise ValueError(p.stderr)
         return [e for e in ENCODERS if re.search(r'\b'+e+r'\b', p.stdout)]
+
+    @staticmethod
+    def nvenc_options():
+        # Pascal (GTX 1050) supports HEVC but not HEVC B frames.
+        return ['-preset','p4','-bf','0']
+
+    def check_nvidia(self):
+        """Exercise the actual driver/encoder using generated frames, never user media."""
+        with self.lock:
+            if self.worker and self.worker.is_alive():raise ValueError('인코딩 완료 후 NVIDIA 검사를 실행하세요.')
+            self.nvidia_check={'status':'checking'}
+        log=self.root/'nvidia-check.log'
+        result={'log':str(log),'completed':time.time()}
+        command=[self.ffmpeg,'-hide_banner','-nostdin','-loglevel','warning','-f','lavfi','-i','color=c=black:s=1280x720:r=30','-frames:v','12','-an','-c:v','hevc_nvenc','-pix_fmt','yuv420p','-b:v','2500k',*self.nvenc_options(),'-f','null','-']
+        try:
+            if 'hevc_nvenc' not in self.capabilities():raise ValueError('현재 FFmpeg에 hevc_nvenc 인코더가 없습니다.')
+            p=subprocess.run(command,capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=30,**process_options())
+            if p.returncode:raise RuntimeError(p.stderr[-6000:] or 'NVENC initialization failed')
+            log.write_text('COMMAND '+json.dumps(command,ensure_ascii=False)+'\n'+p.stderr,encoding='utf-8')
+            result.update(status='passed',message='NVIDIA HEVC 사용 가능 · 인코더를 NVIDIA NVENC로 선택했습니다. 실제 영상 미리보기로 화질·속도를 확인하세요.')
+        except Exception as error:
+            log.write_text('COMMAND '+json.dumps(command,ensure_ascii=False)+'\n'+str(error),encoding='utf-8')
+            result.update(status='failed',message='NVIDIA HEVC 사용 불가 · NVIDIA 그래픽 드라이버와 GPU 지원 여부를 확인하세요. libx265 또는 Intel QSV를 사용할 수 있습니다.',detail=str(error)[-6000:])
+        with self.lock:self.nvidia_check=result
+        return result
 
     def scan(self, folder):
         if not str(folder).strip(): raise ValueError('입력 폴더를 지정하세요.')
@@ -192,6 +217,7 @@ class Engine:
         else:
             cmd += ['-b:v',str(j['bitrate'])+'k']
             if j['encoder']=='hevc_videotoolbox': cmd += ['-allow_sw','0']
+            if j['encoder']=='hevc_nvenc': cmd += self.nvenc_options()
         return cmd+['-progress','pipe:1','-nostats','-f','matroska',str(part)]
 
     def normalized_merge(self,j,part,log):
@@ -362,4 +388,4 @@ class Engine:
                 if j['status']=='done':
                     pending = sum(k['duration'] for k in self.jobs if k['status'] in ('pending','interrupted') and (k['encoder'],k['bitrate'],k['crf'],k.get('audio_mode','preserve'))==(j['encoder'],j['bitrate'],j['crf'],j.get('audio_mode','preserve')))
                     estimates.append({'reference':j['id'],'encoder':j['encoder'],'speed':j['speed'],'validation_hours_per_media_hour':j['validation_seconds']/j['duration'],'remaining_encode_hours':pending/j['speed']/3600,'remaining_validation_hours':pending*j['validation_seconds']/j['duration']/3600,'note':'동일 설정 기준, 내용·해상도·발열·디스크에 따라 달라짐'})
-            return json.loads(json.dumps({'platform':sys.platform,'catalog':self.catalog,'candidates':self.candidates,'jobs':self.jobs,'progress':self.progress,'message':self.message,'estimates':estimates,'running':bool(self.worker and self.worker.is_alive())}))
+            return json.loads(json.dumps({'platform':sys.platform,'nvidia_check':self.nvidia_check,'catalog':self.catalog,'candidates':self.candidates,'jobs':self.jobs,'progress':self.progress,'message':self.message,'estimates':estimates,'running':bool(self.worker and self.worker.is_alive())}))

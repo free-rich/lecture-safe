@@ -4,6 +4,9 @@ from pathlib import Path
 root=Path(__file__).resolve().parents[1]
 p=argparse.ArgumentParser();p.add_argument('--ffmpeg',default=os.environ.get('FFMPEG') or shutil.which('ffmpeg'));p.add_argument('--ffprobe',default=os.environ.get('FFPROBE') or shutil.which('ffprobe'));p.add_argument('--destination',type=Path,default=root/'dist');p.add_argument('--work',type=Path,default=root/'build');a=p.parse_args()
 if not a.ffmpeg or not a.ffprobe:p.error('Provide FFmpeg and ffprobe paths (same build); see DESKTOP.md')
+if sys.platform=='win32':
+    encoders=subprocess.check_output([a.ffmpeg,'-hide_banner','-encoders'],text=True,encoding='utf-8',errors='replace')
+    if 'hevc_nvenc' not in encoders:raise RuntimeError('Windows FFmpeg must include hevc_nvenc')
 for tool in (a.ffmpeg,a.ffprobe):subprocess.run([tool,'-version'],stdout=subprocess.DEVNULL,check=True)
 licenses=a.work/'third-party';licenses.mkdir(parents=True,exist_ok=True)
 for tool in (a.ffmpeg,a.ffprobe):
