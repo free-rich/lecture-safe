@@ -11,7 +11,11 @@ for tool in (a.ffmpeg,a.ffprobe):
  (licenses/(name+'-version.txt')).write_bytes(subprocess.check_output([tool,'-version'],stderr=subprocess.STDOUT))
  (licenses/(name+'-license.txt')).write_bytes(subprocess.check_output([tool,'-L'],stderr=subprocess.STDOUT))
 (licenses/'NOTICE.md').write_text('FFmpeg/ffprobe are separate GPL programs. Their exact version and build configuration are recorded beside this notice. Source: https://ffmpeg.org/download.html ; https://github.com/FFmpeg/FFmpeg . The application source is available in its private project repository. Re-distribution of binaries requires the corresponding third-party license/source obligations; consult the license notices before distributing outside your organization.\n')
-command=[sys.executable,'-m','PyInstaller','--noconfirm','--clean','--windowed','--onedir','--name','Lecture Safe','--distpath',str(a.destination),'--workpath',str(a.work/'pyinstaller'),'--specpath',str(a.work),'--add-data',str(root/'dashboard.html')+os.pathsep+'.','--add-data',str(licenses)+os.pathsep+'licenses','--add-data',str(root/'LICENSE')+os.pathsep+'licenses','--add-binary',str(Path(a.ffmpeg).resolve())+os.pathsep+'tools','--add-binary',str(Path(a.ffprobe).resolve())+os.pathsep+'tools','--collect-all','webview','--exclude-module','PyQt5','--exclude-module','PyQt6','--exclude-module','PySide2','--exclude-module','PySide6']
+command=[sys.executable,'-m','PyInstaller','--noconfirm','--clean','--windowed','--onedir','--name','Lecture Safe','--distpath',str(a.destination),'--workpath',str(a.work/'pyinstaller'),'--specpath',str(a.work),'--add-data',str(root/'dashboard.html')+os.pathsep+'.','--add-data',str(licenses)+os.pathsep+'licenses','--add-data',str(root/'LICENSE')+os.pathsep+'licenses','--add-binary',str(Path(a.ffmpeg).resolve())+os.pathsep+'tools','--add-binary',str(Path(a.ffprobe).resolve())+os.pathsep+'tools','--collect-all','webview','--exclude-module','PyQt5','--exclude-module','PyQt6','--exclude-module','PySide2','--exclude-module','pythonnet','--exclude-module','clr','--exclude-module','clr_loader']
+command+=['--add-data',str(root/'assets')+os.pathsep+'assets','--icon',str(root/'assets'/('lecture-safe.icns' if sys.platform=='darwin' else 'lecture-safe.ico'))]
+if sys.platform=='win32':
+    command+=['--hidden-import','PySide6.QtWebEngineWidgets','--hidden-import','PySide6.QtWebEngineCore','--hidden-import','PySide6.QtWebChannel','--exclude-module','webview.platforms.winforms','--exclude-module','webview.platforms.edgechromium']
+else:command+=['--exclude-module','PySide6']
 if sys.platform=='darwin':command+=['--osx-bundle-identifier','io.lecturesafe.desktop','--target-arch',platform.machine()]
 command+=[str(root/'desktop.py')]
 subprocess.run(command,check=True,cwd=root,env=dict(os.environ,PYINSTALLER_CONFIG_DIR=str(a.work/'cache')))
@@ -25,4 +29,7 @@ if sys.platform=='darwin':
         subprocess.run(['codesign','--verify','--deep','--strict',str(bundle)],check=True)
         archive=a.destination/('Lecture-Safe-macOS-'+platform.machine()+'.zip')
         subprocess.run(['ditto','-c','-k','--keepParent',str(bundle),str(archive)],check=True)
+if sys.platform=='win32':
+    assert not list((a.destination/'Lecture Safe').rglob('Python.Runtime.dll')), 'CLR must not be bundled'
+    assert list((a.destination/'Lecture Safe').rglob('QtWebEngineProcess.exe')), 'Missing Qt browser subprocess'
 print('Built native desktop app at',a.destination)

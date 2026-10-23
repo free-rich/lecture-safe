@@ -47,3 +47,6 @@ tools/
 *.app/
 
 frozen-audio-results.json
+
+# Original application icon assets
+!assets/lecture-safe.png

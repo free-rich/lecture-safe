@@ -34,6 +34,19 @@ jobs:
           if (Test-Path "$env:TEMP/lecture-safe-startup-error.txt") { Get-Content "$env:TEMP/lecture-safe-startup-error.txt" }
           if ($process.ExitCode -ne 0) { throw "Smoke test failed: $($process.ExitCode)" }
           Get-Content "$env:RUNNER_TEMP/lecture-safe-smoke/smoke-test.json"
+      - name: Check packaged native window and JavaScript bridge
+        timeout-minutes: 3
+        shell: pwsh
+        env:
+          QTWEBENGINE_CHROMIUM_FLAGS: --disable-gpu
+        run: |
+          $process = Start-Process -FilePath 'dist/Lecture Safe/Lecture Safe.exe' -ArgumentList '--gui-smoke-test','--state',"$env:RUNNER_TEMP/lecture-safe-gui-smoke" -PassThru
+          if (-not $process.WaitForExit(90000)) { $process.Kill(); throw 'Native GUI smoke test timed out' }
+          if ($process.ExitCode -ne 0) {
+            if (Test-Path "$env:TEMP/lecture-safe-startup-error.txt") { Get-Content "$env:TEMP/lecture-safe-startup-error.txt" }
+            throw "Native GUI smoke test failed: $($process.ExitCode)"
+          }
+          Get-Content "$env:RUNNER_TEMP/lecture-safe-gui-smoke/gui-smoke-test.json"
       - uses: actions/upload-artifact@v4
         with:
           name: Lecture-Safe-Windows-x64

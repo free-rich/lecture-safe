@@ -1,2 +1,5 @@
 pywebview==6.2.1
 pyinstaller==6.22.3
+# Windows uses bundled Qt WebEngine instead of Python.NET / external WebView2.
+PySide6==6.12.0; sys_platform == "win32"
+QtPy==2.4.3; sys_platform == "win32"

@@ -5,7 +5,7 @@
 - **Mac Apple Silicon**: ZIP을 풀고 `Lecture Safe.app`을 실행합니다. 필요하면 Applications 폴더로 복사합니다.
 - **Windows x64**: ZIP 전체를 풀고 `Lecture Safe.exe`를 실행합니다. `_internal` 폴더를 포함한 배포 폴더 전체를 함께 유지해야 합니다. exe 하나만 옮기지 마세요.
 - Python과 FFmpeg/ffprobe는 배포본에 포함됩니다. 외부 브라우저를 열지 않고 앱 자체 창을 사용합니다.
-- Windows는 Microsoft WebView2 런타임이 필요합니다. Windows 10/11에 보통 포함되며, 없으면 Microsoft 공식 WebView2 런타임을 설치해야 합니다.
+- 새 Windows 배포본은 Qt WebEngine을 포함합니다. Python, .NET/Python.NET 또는 WebView2를 따로 설치하거나 명령을 입력할 필요가 없습니다. 이전 버전과 섞이지 않도록 새 폴더에 압축을 푸세요.
 - 현 단계 빌드는 개발용 로컬 서명/미인증 배포본입니다. Apple Developer 공증 및 Windows Authenticode 서명은 포함하지 않습니다. OS 경고가 발생할 수 있으며 배포 전에 본인의 신뢰할 수 있는 빌드인지 확인하세요.
 
 ## 데이터와 이전 앱
@@ -40,3 +40,5 @@ Windows 빌드는 GitHub Actions의 **Desktop builds**에서 수행합니다. �
 ```
 
 Windows에서도 exe에 동일한 인자를 사용합니다. 결과는 테스트 상태 폴더의 smoke-test.json에 저장됩니다. `--smoke-test`는 네이티브 창을 띄우지 않으므로 GUI 실행 테스트를 대체하지 않습니다.
+
+Windows는 pywebview Qt/PySide6 렌더러를 사용하며 CLR 관련 모듈을 배포에서 제외합니다. CI는 실제 네이티브 창, 대시보드 JavaScript 실행과 폴더 선택 브리지 등록까지 검사합니다 (`--gui-smoke-test`). 아이콘 원본은 `assets/lecture-safe.png`, ICO/ICNS이며 `packaging/make_icons.py`로 재생성합니다(개발용 Pillow 필요).
