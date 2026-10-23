@@ -3,7 +3,7 @@
 ## 사용자 실행
 
 - **Mac Apple Silicon**: ZIP을 풀고 `Lecture Safe.app`을 실행합니다. 필요하면 Applications 폴더로 복사합니다.
-- **Windows x64**: ZIP 전체를 풀고 `Lecture Safe.exe`를 실행합니다. `_internal` 폴더를 포함한 배포 폴더 전체를 함께 유지해야 합니다. exe 하나만 옮기지 마세요.
+- **Windows x64**: `LS-Setup.exe`로 설치한 뒤 시작 메뉴/바탕화면의 Lecture Safe를 실행합니다. ZIP을 받았다면 `LS-Win.zip` 안의 `Setup.exe`를 실행하세요. 기본 설치 경로를 권장합니다. 개발용 포터블 폴더를 직접 사용할 때만 `Lecture Safe.exe`와 `r` 폴더 전체를 함께 유지해야 합니다.
 - Python과 FFmpeg/ffprobe는 배포본에 포함됩니다. 외부 브라우저를 열지 않고 앱 자체 창을 사용합니다.
 - 새 Windows 배포본은 Qt WebEngine을 포함합니다. Python, .NET/Python.NET 또는 WebView2를 따로 설치하거나 명령을 입력할 필요가 없습니다. 이전 버전과 섞이지 않도록 새 폴더에 압축을 푸세요.
 - 현 단계 빌드는 개발용 로컬 서명/미인증 배포본입니다. Apple Developer 공증 및 Windows Authenticode 서명은 포함하지 않습니다. OS 경고가 발생할 수 있으며 배포 전에 본인의 신뢰할 수 있는 빌드인지 확인하세요.
