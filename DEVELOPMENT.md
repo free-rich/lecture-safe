@@ -92,3 +92,5 @@ Windows 기본 인코더는 libx265이며 VideoToolbox 선택은 UI 및 작업 �
 Windows desktop uses bundled PySide6/Qt WebEngine, not Python.NET/WinForms. Keep CLR excluded from packaged output. Both backend and native GUI smoke checks must pass. macOS retains Cocoa. Icon resources are in assets; Pillow is only needed to regenerate them.
 
 NVIDIA check runs generated 720p frames through the bundled hevc_nvenc with a timeout, logs failures and exposes results via snapshot. It shares the server's analysis mutex and cannot run during encoding. NVENC jobs use p4 with HEVC B frames disabled for Pascal compatibility; decoding remains FFmpeg's default CPU path.
+
+Windows CI pins Gyan FFmpeg 8.1.2 with a verified SHA-256 so Pascal/GTX 1050 legacy drivers are not excluded by FFmpeg 9.x builds requiring NVENC API 13.1. Do not upgrade this bundle without checking legacy GPU compatibility.
