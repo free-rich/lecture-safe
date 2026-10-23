@@ -181,6 +181,18 @@ class Safety(unittest.TestCase):
             self.e.scan(self.source); j=self.e.enqueue([str(c)],self.out,encoder='libx265'); c.write_bytes(b'changed')
             self.run_jobs(); self.assertEqual(j['status'],'failed'); self.assertIn('원본',j['error'])
         finally: c.unlink()
+    def test_readable_custom_names_and_preview_match(self):
+        expected=Path(self.a).stem+'.mkv'
+        planned=self.e.output_names([str(self.a)],self.out)
+        self.assertEqual(planned['names'],[expected])
+        first=self.add();self.assertEqual(Path(first['output']).name,expected)
+        second=self.add();self.assertEqual(Path(second['output']).name,Path(self.a).stem+' (2).mkv')
+        custom=self.add(name_template='내 강의_{n}',name_index=7)
+        self.assertEqual(Path(custom['output']).name,'내 강의_7.mkv')
+        self.assertEqual(self.e.output_names([str(self.a),str(self.b)],self.out,name_template='수업_{n}')['names'],['수업_1.mkv','수업_2.mkv'])
+        self.assertEqual(len(self.e.jobs),3)
+        with self.assertRaises(ValueError):self.add(name_template='{bad}')
+        self.assertEqual(len(self.e.jobs),3)
     def test_existing_output_never_overwritten(self):
         j=self.add(); target=Path(j['output']); target.write_bytes(b'keep')
         self.run_jobs(); self.assertEqual(j['status'],'failed'); self.assertEqual(target.read_bytes(),b'keep')

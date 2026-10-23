@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv, hashlib, json, math, os, re, shutil, subprocess, sys, threading, time, uuid
 from pathlib import Path
 from environment import environment, storage_id
+from naming import stem_for, allocate, occupied_names
 from editing import apply_ranges, kept_duration, analyze as analyze_tail_media
 from timing import profile as timing_profile, estimate as time_estimate, sum_estimates, history_index
 
@@ -269,7 +270,26 @@ class Engine:
         keys = ('codec_type','codec_name','profile','width','height','pix_fmt','r_frame_rate','time_base','sample_rate','channels','channel_layout','extradata_hash')
         return [tuple(s.get(k) for k in keys) for s in row['streams']]
 
-    def enqueue(self, paths, output, encoder=None, bitrate=2500, crf=26, approved=False, sample=None, normalize=False, audio_mode="preserve", cuts=None, gpu_index=None):
+    def output_names(self,paths,output,name_template='{name}',merge=False):
+        with self.lock:
+            if not paths or len(paths)!=len(set(paths)):raise ValueError('파일을 선택하세요.')
+            out=Path(output).expanduser().resolve()
+            if not str(output).strip():raise ValueError('출력 폴더를 지정하세요.')
+            inp=getattr(self,'input_root',None)
+            if inp is None:raise ValueError('먼저 입력 폴더를 분석하세요.')
+            self.validate_output(out,inp)
+            allowed={r['path'] for r in self.catalog if 'error' not in r}
+            resolved=[str(Path(p).resolve()) for p in paths]
+            if any(p not in allowed for p in resolved):raise ValueError('분석한 파일만 선택하세요.')
+            reserved=[Path(j['output']) for j in self.jobs]
+            occupied=occupied_names(out,reserved)
+            names=[]
+            for i,p in enumerate(resolved[:1] if merge else resolved,1):
+                target=allocate(out,stem_for(p,name_template,i,'병합' if merge else '압축'),reserved,occupied)
+                reserved.append(target);names.append(target.name)
+            return {'names':names[:10],'count':len(names),'truncated':len(names)>10}
+
+    def enqueue(self, paths, output, encoder=None, bitrate=2500, crf=26, approved=False, sample=None, normalize=False, audio_mode="preserve", cuts=None, gpu_index=None, name_template="{name}", name_index=1):
         with self.lock:
             if audio_mode not in ('preserve','stereo','mono'): raise ValueError('사운드는 원본 유지, 스테레오 또는 모노를 선택하세요.')
             encoder = encoder or ('hevc_videotoolbox' if sys.platform=='darwin' else 'libx265')
@@ -334,8 +354,9 @@ class Engine:
                 duration = length; sample = [start,length]
             out.mkdir(parents=True, exist_ok=True)
             jid = uuid.uuid4().hex[:12]
-            target = out / (Path(resolved[0]).stem + ('-preview-' if sample else '-hevc-') + jid + '.mkv')
+            target=allocate(out,stem_for(resolved[0],name_template,name_index,'미리보기' if sample else '병합' if len(rows)>1 else '압축'),[Path(k['output']) for k in self.jobs])
             j = {'id':jid,'input_root':str(inp),'sources':rows,'output':str(target),'encoder':encoder,'audio_mode':audio_mode,'bitrate':bitrate,'crf':crf,'approved':approved,'normalization':normalization,'expected':expected,'sample':sample,'duration':duration,'status':'pending','created':time.time(),'environment_id':self.environment['id'],'gpu_index':self.gpu_index(gpu_index) if encoder=='hevc_nvenc' else None,'storage_id':storage_id(output)}
+            j['name_template']=name_template;j['name_index']=name_index
             j['estimate_at_enqueue']=time_estimate(j,self.time_history)
             if j['estimate_at_enqueue']['known']:j['estimated_total_seconds']=j['estimate_at_enqueue']['total_seconds']
             space = self.check_space(j)
