@@ -1,4 +1,5 @@
 """Conservative, measured compression: preserve compact sources, calibrate others, never promise OCR."""
+import time
 import copy
 import hashlib
 import json
@@ -199,7 +200,9 @@ def execute_hybrid(engine, job, part, log):
             clip=directory/(str(i)+'.mkv');owned.append(clip);clip.unlink(missing_ok=True)
             sub=dict(job,id=job['id']+'h'+str(i),encoder=encoder,sources=[row],sample=None,duration=row['duration'],output=str(clip),normalization=None,expected=None,_hybrid_part=True)
             sub.pop('smart',None);sub.pop('smart_rate',None)
-            prepare(engine,sub,log)
+            analysis_started=time.monotonic()
+            try:prepare(engine,sub,log)
+            finally:job['analysis_seconds']=job.get('analysis_seconds',0)+time.monotonic()-analysis_started
             if sub['smart']['action']=='copy':
                 encoded.append(row);reports.append(dict(path=row['path'],action='copy',source_bytes=row['size'],result_bytes=row['size'],reason=sub['smart']['reason'],trials=sub['smart'].get('trials',[])));continue
             engine.run_process(engine.command(sub,clip),log,row['duration']);guard_result(engine,sub,clip,log)

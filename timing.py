@@ -14,23 +14,26 @@ def history_index(history):
     for r in history:
         if r.get('status')=='done' and r.get('profile') and r.get('duration',0)>0 and r.get('encode_seconds',0)>0 and r.get('validation_seconds',-1)>=0:
             if not all(math.isfinite(r[k]) for k in ('duration','encode_seconds','validation_seconds')):continue
+            if r['profile'].get('smart') and (not isinstance(r.get('analysis_seconds'),(int,float)) or not math.isfinite(r['analysis_seconds']) or not 0<=r['analysis_seconds']<=r['encode_seconds']):continue
             key=json.dumps(r['profile'],sort_keys=True)
             groups.setdefault(key,[]).append(r)
     return {key:rows[-8:] for key,rows in groups.items()}
 
 def estimate(job, history):
+    if job.get('smart',{}).get('action')=='hybrid':return {'known':False,'reason':'혼합 병합은 복사·압축 비율이 달라 실제 경과 시간을 표시합니다.'}
     key=profile(job)
     index=history if isinstance(history,dict) else history_index(history)
     refs=index.get(json.dumps(key,sort_keys=True),[])
     if not refs:return {'known':False,'reason':'같은 PC·GPU·출력 디스크·인코더·화질·사운드·영상 형식의 미리보기 또는 완료 작업이 필요합니다.'}
     duration=sum(r['duration'] for r in refs)
-    encode=job['duration']*sum(r['encode_seconds'] for r in refs)/duration
+    encode=job['duration']*sum(max(0,r['encode_seconds']-(r.get('analysis_seconds',0) if r['profile'].get('smart') else 0)) for r in refs)/duration
     validate=job['duration']*sum(r['validation_seconds'] for r in refs)/duration
     compare=0;samples=[]
     if job.get('sample'):
         samples=[r for r in refs if r.get('sample') and r.get('compare_seconds',-1)>=0]
         if samples:compare=job['duration']*sum(r['compare_seconds'] for r in samples)/sum(r['duration'] for r in samples)
-    return {'known':True,'encode_seconds':encode,'validation_seconds':validate,'compare_seconds':compare,'total_seconds':encode+validate+compare,'references':len(refs),'sample_based':all(r.get('sample') for r in refs),'comparison_unmeasured':bool(job.get('sample') and not samples),'note':'실측 기반 추정 · 영상 내용, 디스크, 발열에 따라 달라집니다.'}
+    analysis=job.get('analysis_seconds',0) if key.get('smart') else 0
+    return {'known':True,'analysis_seconds':analysis,'encode_seconds':encode+analysis,'validation_seconds':validate,'compare_seconds':compare,'total_seconds':analysis+encode+validate+compare,'references':len(refs),'sample_based':all(r.get('sample') for r in refs),'comparison_unmeasured':bool(job.get('sample') and not samples),'note':'실측 기반 추정 · 영상 내용, 디스크, 발열에 따라 달라집니다.'}
 
 def sum_estimates(values):
     known=[v for v in values if v.get('known')]

@@ -58,7 +58,7 @@ class Engine:
                 j['elapsed_seconds']=sum(j.get(k,0) for k in ('encode_seconds','validation_seconds','compare_seconds'))
                 if j['elapsed_seconds']:j['timing_approximate']=True
             if j['id'] not in recorded and j['elapsed_seconds']>0:
-                self.time_history.append(dict(job_id=j['id'],elapsed_seconds=j['elapsed_seconds'],status=j['status'],approximate=True,profile=timing_profile(j),duration=j['duration'],sample=j.get('sample'),**{k:j[k] for k in ('encode_seconds','validation_seconds','compare_seconds') if k in j}))
+                self.time_history.append(dict(job_id=j['id'],elapsed_seconds=j['elapsed_seconds'],status=j['status'],approximate=True,profile=timing_profile(j),duration=j['duration'],sample=j.get('sample'),**{k:j[k] for k in ('encode_seconds','analysis_seconds','validation_seconds','compare_seconds') if k in j}))
             if j['status'] in ('encoding', 'validating'):
                 j['status']='interrupted';j['timing_approximate']=True
         self.save()
@@ -578,7 +578,7 @@ class Engine:
                 entry={'job_id':j['id'],'started_at':j['started_at'],'status':'encoding','elapsed_seconds':0}
                 self.time_history.append(entry)
                 self._clock={'job':j,'entry':entry,'start':time.monotonic(),'base':j.get('elapsed_seconds',0),'phase':'encoding','phase_start':time.monotonic()}
-                for key in ('encode_seconds','validation_seconds','compare_seconds'):j.pop(key,None)
+                for key in ('encode_seconds','analysis_seconds','validation_seconds','compare_seconds'):j.pop(key,None)
             try:
                 for r in j['sources']:
                     if fingerprint(r['path']) != {k:r[k] for k in ('size','mtime_ns')}: raise ValueError('분석 이후 원본이 변경되었습니다. 다시 분석하세요.')
@@ -588,7 +588,10 @@ class Engine:
                 j.pop('error',None)
                 j['status']='encoding'; self._phase('encoding'); self.progress={'id':j['id'],'percent':0}; self.save()
                 started = time.monotonic()
-                smart.prepare(self,j,log);self.save()
+                analysis_started=time.monotonic()
+                try:smart.prepare(self,j,log)
+                finally:j['analysis_seconds']=time.monotonic()-analysis_started
+                self.save()
                 if j.get('smart',{}).get('action')=='hybrid':smart.execute_hybrid(self,j,part,log)
                 elif j.get('normalization'): self.normalized_merge(j,part,log)
                 else: self.run_process(self.command(j,part),log,j['duration'])
@@ -622,7 +625,7 @@ class Engine:
                     self._update_clock()
                     j['finished_at']=time.time()
                     entry.update(status=j['status'],finished_at=j['finished_at'])
-                    if j['status']=='done':entry.update(profile=timing_profile(j),duration=j['duration'],sample=j.get('sample'),**{k:j[k] for k in ('encode_seconds','validation_seconds','compare_seconds') if k in j})
+                    if j['status']=='done':entry.update(profile=timing_profile(j),duration=j['duration'],sample=j.get('sample'),**{k:j[k] for k in ('encode_seconds','analysis_seconds','validation_seconds','compare_seconds') if k in j})
                     self._clock=None
                     self.save(); self.report()
         self.progress={}
@@ -652,7 +655,7 @@ class Engine:
     def report(self):
         with self.lock:
             path = self.root/'results.csv'; tmp=self.root/'results.csv.tmp'
-            keys = ['id','status','output','encoder','audio_mode','duration','estimated_total_seconds','estimated_at_start_seconds','started_at','finished_at','attempts','elapsed_seconds','encode_seconds','validation_seconds','compare_seconds','speed','result_bytes','result_duration','verified','strategy','smart_quality','result_codec','error']
+            keys = ['id','status','output','encoder','audio_mode','duration','estimated_total_seconds','estimated_at_start_seconds','started_at','finished_at','attempts','elapsed_seconds','encode_seconds','analysis_seconds','validation_seconds','compare_seconds','speed','result_bytes','result_duration','verified','strategy','smart_quality','result_codec','error']
             with tmp.open('w',newline='',encoding='utf-8-sig') as f:
                 w=csv.DictWriter(f,fieldnames=keys,extrasaction='ignore'); w.writeheader()
                 for j in self.jobs: w.writerow(j)
