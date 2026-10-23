@@ -82,6 +82,17 @@ class SchedulingTests(unittest.TestCase):
         self.file('lecture.mkv');s=self.create();self.s.action('run',s['id']);self.busy.acquire();self.s.tick();self.busy.release();self.assertFalse(self.e.jobs)
         self.s.action('pause',paused=True);self.s.tick();self.assertFalse(self.e.jobs)
         self.s.action('pause',paused=False);self.s.tick();self.assertEqual(len(self.e.jobs),1)
+    def test_pause_during_preparation_prevents_automatic_start(self):
+        self.file('lecture.mkv');s=self.create(auto_start=True);self.s.action('run',s['id'])
+        entered=threading.Event();release=threading.Event();probe=self.e.probe
+        def blocked(path):entered.set();release.wait(5);return probe(path)
+        self.e.probe=blocked
+        worker=threading.Thread(target=self.s.tick);worker.start();self.assertTrue(entered.wait(5))
+        pauser=threading.Thread(target=lambda:self.s.action('pause',paused=True));pauser.start()
+        self.assertTrue(self.s.pause_requested.wait(5));release.set();worker.join(5);pauser.join(5)
+        self.assertFalse(worker.is_alive());self.assertFalse(pauser.is_alive())
+        self.e.start.assert_not_called();self.assertTrue(self.s.snapshot()['paused'])
+
     def test_due_once_catches_up_after_restart(self):
         self.file('lecture.mkv');at=__import__('datetime').datetime.fromtimestamp(self.now+60).isoformat()
         s=self.create(mode='once',at=at);self.s.tick();self.assertFalse(self.e.jobs)

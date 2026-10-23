@@ -52,7 +52,7 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
                 if path=='/estimate':return self.send(engine.estimate_selection(**data))
                 if path=='/stop-tail':engine.stop_tail();return self.send({'ok':True})
                 if path=='/stop':
-                    engine.halt();scheduler.action('pause',paused=True);return self.send({'ok':True})
+                    scheduler.action('pause',paused=True);engine.halt();return self.send({'ok':True})
                 if path=='/start':
                     if not busy.acquire(blocking=False): raise ValueError('분석/도구 확인 중입니다.')
                     try: engine.start()
