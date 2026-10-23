@@ -37,7 +37,7 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
             if origin and origin!=f'http://{host}:{self.server.server_port}': return self.send({},403)
             try:
                 length=int(self.headers.get('Content-Length','0'))
-                if not 0<length<1000000: raise ValueError('요청 크기 초과')
+                if not 0<length<5000000: raise ValueError('요청 크기 초과')
                 data=json.loads(self.rfile.read(length))
                 path=urlparse(self.path).path
                 if path=='/estimate':return self.send(engine.estimate_selection(**data))
@@ -51,11 +51,12 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
                 if path=='/enqueue':
                     if busy.locked(): raise ValueError('분석 중입니다.')
                     return self.send(engine.enqueue(**data))
-                if path in ('/scan','/capabilities','/check-nvidia','/analyze-tail'):
+                if path in ('/scan','/capabilities','/check-nvidia','/analyze-tail','/analyze-tails'):
                     if engine.snapshot()['running'] or not busy.acquire(blocking=False): raise ValueError('다른 작업이 진행 중입니다.')
                     def run():
                         try:
                             if path=='/scan': engine.scan(data['folder'])
+                            elif path=='/analyze-tails':engine.analyze_tails(**data)
                             elif path=='/analyze-tail':engine.analyze_tail(**data)
                             elif path=='/check-nvidia': engine.check_nvidia(data.get('gpu_index'))
                             else: engine.message='빌드에 포함된 인코더 (장치 사용 가능 여부는 미리보기로 확인): '+', '.join(engine.capabilities())

@@ -125,6 +125,12 @@ class Safety(unittest.TestCase):
         self.assertTrue(8.5<result['suggested_end']<10.5,result)
         self.assertEqual(hashlib.sha256(clip.read_bytes()).hexdigest(),digest)
         self.assertEqual(self.e.jobs,[])
+        multi=self.area/'tail-two-audio.mkv'
+        subprocess.run([FF,'-v','error','-i',str(clip),'-f','lavfi','-i','sine=sample_rate=48000:d=14','-map','0:v','-map','0:a','-map','1:a','-c','copy','-c:a:1','aac',str(multi)],check=True)
+        self.e.catalog.append(self.e.probe(multi))
+        result=self.e.analyze_tail(str(multi),lookback=30,min_idle=2)
+        self.assertEqual(result['status'],'done',result)
+        self.assertFalse(result['both']);self.assertFalse(result['all_audio_silent'])
         moving=self.e.analyze_tail(str(self.a),lookback=5,min_idle=2)
         self.assertIsNone(moving['suggested_end'],moving)
     def test_selected_nvidia_gpu_reaches_ffmpeg(self):

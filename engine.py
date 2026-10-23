@@ -33,7 +33,9 @@ class Engine:
         self.lock = threading.RLock(); self.stop = threading.Event(); self.worker = None
         self.nvidia_check = {}; self.proc = None; self.progress = {}; self.message = ''; self.catalog = []; self.candidates = []
         self.environment=environment(self.root,self.ffmpeg)
-        self.tail_checks={};self.tail_stop=threading.Event();self.tail_proc=None
+        self.tail_db=self.root/'tail-checks.json'
+        self.tail_checks=json.loads(self.tail_db.read_text(encoding='utf-8')) if self.tail_db.exists() else {}
+        self.tail_batch={};self.tail_stop=threading.Event();self.tail_proc=None
         self._clock=None
         self.timing_db=self.root/'timing.json'
         self.time_history=json.loads(self.timing_db.read_text(encoding='utf-8')) if self.timing_db.exists() else []
@@ -147,24 +149,61 @@ class Engine:
         with self.lock:self.nvidia_check=result
         return result
 
-    def analyze_tail(self,path,lookback=1800,min_idle=60):
+    def analyze_tail(self,path,lookback=1800,min_idle=60,_batch=False):
         path=str(Path(path).resolve())
         row=next((r for r in self.catalog if r['path']==path and 'error' not in r),None)
         if row is None:raise ValueError('분석한 파일만 검사할 수 있습니다.')
         lookback=float(lookback);min_idle=float(min_idle)
         if not 5<=lookback<=14400 or not 2<=min_idle<=600:raise ValueError('검사 범위 5초–4시간, 최소 지속 2–600초')
         if self.worker and self.worker.is_alive():raise ValueError('인코딩 완료 후 끝부분 검사를 실행하세요.')
-        self.tail_stop.clear();self.tail_checks[path]={'status':'checking','phase':'준비','percent':0}
+        if not _batch:self.tail_stop.clear()
+        self.tail_checks[path]={'status':'checking','phase':'준비','percent':0}
         def update(phase,percent):self.tail_checks[path].update(phase=phase,percent=percent)
         def register(proc):self.tail_proc=proc
         try:
             if fingerprint(path)!={k:row[k] for k in ('size','mtime_ns')}:raise ValueError('원본이 변경되었습니다. 다시 분석하세요.')
             result=analyze_tail_media(self.ffmpeg,row,lookback,min_idle,self.root/('tail-'+hashlib.sha256(path.encode()).hexdigest()[:12]+'.log'),self.tail_stop,update,register)
             if fingerprint(path)!={k:row[k] for k in ('size','mtime_ns')}:raise ValueError('검사 중 원본 변경 감지')
-            self.tail_checks[path]=dict(result,status='done')
+            self.tail_checks[path]=dict(result,status='done',fingerprint=fingerprint(path),lookback=lookback,min_idle=min_idle,version=3)
         except Exception as error:self.tail_checks[path]={'status':'failed','error':str(error)}
-        finally:self.tail_proc=None
+        finally:
+            self.tail_proc=None
+            atomic_json(self.tail_db,self.tail_checks)
         return self.tail_checks[path]
+
+    def analyze_tails(self,paths,lookback=1800,min_idle=60,auto_apply=False,unchecked_only=True):
+        if not isinstance(paths,list) or not paths:raise ValueError('검사할 파일을 선택하세요.')
+        paths=list(dict.fromkeys(str(Path(p).resolve()) for p in paths))
+        rows={r['path']:r for r in self.catalog if 'error' not in r}
+        if any(p not in rows for p in paths):raise ValueError('분석한 파일만 검사할 수 있습니다.')
+        lookback=float(lookback);min_idle=float(min_idle)
+        if not 5<=lookback<=14400 or not 2<=min_idle<=600:raise ValueError('검사 설정 범위를 확인하세요.')
+        if self.worker and self.worker.is_alive():raise ValueError('인코딩 완료 후 검사하세요.')
+        self.tail_stop.clear()
+        batch={'id':__import__('uuid').uuid4().hex,'status':'running','total':len(paths),'completed':0,'cached':0,'failed':0,'auto_apply':auto_apply is True,'cuts':{},'review':0,'no_candidate':0}
+        self.tail_batch=batch
+        try:
+            for path in paths:
+                if self.tail_stop.is_set():break
+                batch['current']=path
+                result=self.tail_checks.get(path,{})
+                reusable=(unchecked_only and result.get('status')=='done' and result.get('version')==3 and result.get('fingerprint')==fingerprint(path) and result.get('lookback')==lookback and result.get('min_idle')==min_idle)
+                if reusable:batch['cached']+=1
+                else:result=self.analyze_tail(path,lookback,min_idle,_batch=True)
+                if self.tail_stop.is_set():break
+                batch['completed']+=1
+                if result.get('status')!='done':batch['failed']+=1;continue
+                end=result.get('suggested_end')
+                eligible=(end is not None and result.get('both') and result.get('all_audio_silent') and min_idle>=60 and end>=60 and rows[path]['duration']-end>=55)
+                result['auto_eligible']=eligible
+                if eligible:
+                    batch['cuts'][path]={'start':0,'end':end,'approved':auto_apply is True,'automatic':True}
+                elif end is not None:batch['review']+=1
+                else:batch['no_candidate']+=1
+            batch['status']='stopped' if self.tail_stop.is_set() else 'done'
+        except Exception as error:batch.update(status='failed',error=str(error))
+        finally:atomic_json(self.tail_db,self.tail_checks)
+        return batch
 
     def stop_tail(self):
         self.tail_stop.set()
@@ -536,4 +575,4 @@ class Engine:
                     else:wait_known=False
             remaining=[({'known':True,'total_seconds':j['timing']['remaining_seconds']} if 'remaining_seconds' in j['timing'] else {'known':False}) for j in jobs if j['status'] in ('pending','interrupted','encoding','validating')]
             summary=dict(sum_estimates(remaining),completed=sum(j['status']=='done' for j in jobs),completed_seconds=sum(j.get('elapsed_seconds',0) for j in jobs if j['status']=='done'),queue_elapsed_seconds=sum(j.get('elapsed_seconds',0) for j in jobs),history_seconds=sum(r.get('elapsed_seconds',0) for r in self.time_history),history_attempts=len(self.time_history),history_approximate=any(r.get('approximate') for r in self.time_history))
-            return json.loads(json.dumps({'platform':sys.platform,'nvidia_check':self.nvidia_check,'environment':self.environment,'tail_checks':self.tail_checks,'catalog':self.catalog,'candidates':self.candidates,'jobs':jobs,'timing_summary':summary,'progress':self.progress,'message':self.message,'estimates':estimates,'running':bool(self.worker and self.worker.is_alive())}))
+            return json.loads(json.dumps({'platform':sys.platform,'nvidia_check':self.nvidia_check,'environment':self.environment,'tail_checks':self.tail_checks,'tail_batch':self.tail_batch,'catalog':self.catalog,'candidates':self.candidates,'jobs':jobs,'timing_summary':summary,'progress':self.progress,'message':self.message,'estimates':estimates,'running':bool(self.worker and self.worker.is_alive())}))
