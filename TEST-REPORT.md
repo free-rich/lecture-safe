@@ -38,3 +38,11 @@ Windows CI run 39700927672 completed successfully: all 33 Python tests passed on
 - Frozen native GUI smoke check passed: 실제 창과 페이지 로딩, JavaScript 대시보드, 폴더 선택 API 등록, Windows 기본 libx265 및 clr 미로드 확인. CI에서 화면 엔진 가속은 --disable-gpu 사용. 사용자 PC의 하드웨어 인코딩은 별도 확인 필요.
 - Mac arm64: 새 ICNS 포함, 압축 해제 후 codesign 검증 및 실제 Cocoa 창/JS 브리지 검사 통과.
 - 원본 영상, 진행 중 작업 및 기존 상태 폴더에 변경 없음.
+
+## 2026-10-23 — NVIDIA NVENC / GTX 1050 호환 배포
+
+- NVIDIA 사용 검사: 생성한 720p 프레임 12개를 HEVC NVENC로 인코딩, 30초 제한, 실패 상세/로그 표시, 성공 시 UI 인코더 선택. 원본 영상과 대기열은 변경하지 않음.
+- Pascal 호환 옵션 p4/bf=0. Windows 번들을 SHA-256 검증한 Gyan FFmpeg 8.1.2로 고정하여 9.x의 NVENC API 13.1 요구를 피함.
+- 로컬/Windows Python 테스트 37개 통과. 드라이버 검사 성공/실패/시간초과, 미포함 인코더 및 작업 중 차단은 모의 테스트. JS 선택 검사 8개 통과.
+- Windows CI 39889236958 (2869754): 패키징, 번들 도구/백엔드 실행, 실제 Qt 창/대시보드/폴더 선택 API 등록 및 NVIDIA 버튼/옵션 표시 검사 통과.
+- 실제 NVIDIA GPU 인코딩은 이 환경에서 측정하지 않음. 사용자 PC에서 NVIDIA 사용 검사와 실제 영상 미리보기로 검증해야 함.
