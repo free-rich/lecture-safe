@@ -227,6 +227,8 @@ class Engine:
             jid = uuid.uuid4().hex[:12]
             target = out / (Path(resolved[0]).stem + ('-preview-' if sample else '-hevc-') + jid + '.mkv')
             j = {'id':jid,'input_root':str(inp),'sources':rows,'output':str(target),'encoder':encoder,'audio_mode':audio_mode,'bitrate':bitrate,'crf':crf,'approved':approved,'normalization':normalization,'expected':expected,'sample':sample,'duration':duration,'status':'pending','created':time.time()}
+            j['estimate_at_enqueue']=time_estimate(j,self.time_history)
+            if j['estimate_at_enqueue']['known']:j['estimated_total_seconds']=j['estimate_at_enqueue']['total_seconds']
             space = self.check_space(j)
             device = out.stat().st_dev
             reserved = sum(self.estimate_bytes(k) for k in self.jobs if k['status'] in ('pending','interrupted','encoding','validating') and Path(k['output']).parent.exists() and Path(k['output']).parent.stat().st_dev == device)
@@ -375,6 +377,8 @@ class Engine:
             if j['status'] not in ('pending','interrupted'): continue
             part = Path(j['output']+'.partial'); log = self.root/(j['id']+'.log')
             with self.lock:
+                j['estimate_at_start']=time_estimate(j,self.time_history)
+                if j['estimate_at_start']['known']:j['estimated_at_start_seconds']=j['estimate_at_start']['total_seconds']
                 j.update(started_at=time.time(),finished_at=None,attempts=j.get('attempts',0)+1)
                 entry={'job_id':j['id'],'started_at':j['started_at'],'status':'encoding','elapsed_seconds':0}
                 self.time_history.append(entry)
@@ -450,7 +454,7 @@ class Engine:
     def report(self):
         with self.lock:
             path = self.root/'results.csv'; tmp=self.root/'results.csv.tmp'
-            keys = ['id','status','output','encoder','audio_mode','duration','started_at','finished_at','attempts','elapsed_seconds','encode_seconds','validation_seconds','compare_seconds','speed','result_bytes','result_duration','verified','error']
+            keys = ['id','status','output','encoder','audio_mode','duration','estimated_total_seconds','estimated_at_start_seconds','started_at','finished_at','attempts','elapsed_seconds','encode_seconds','validation_seconds','compare_seconds','speed','result_bytes','result_duration','verified','error']
             with tmp.open('w',newline='',encoding='utf-8-sig') as f:
                 w=csv.DictWriter(f,fieldnames=keys,extrasaction='ignore'); w.writeheader()
                 for j in self.jobs: w.writerow(j)
