@@ -39,6 +39,8 @@ class Engine:
         self._clock=None
         self.timing_db=self.root/'timing.json'
         self.time_history=json.loads(self.timing_db.read_text(encoding='utf-8')) if self.timing_db.exists() else []
+        self.output_db=self.root/'output-folders.json'
+        self.output_folders=set(json.loads(self.output_db.read_text(encoding='utf-8'))) if self.output_db.exists() else set()
         self.db = self.root / 'queue.json'
         self.jobs = json.loads(self.db.read_text(encoding='utf-8')) if self.db.exists() else []
         recorded={r['job_id'] for r in self.time_history}
@@ -210,13 +212,35 @@ class Engine:
         proc=self.tail_proc
         if proc:self.terminate(proc)
 
-    def scan(self, folder):
+    def remember_output(self, out):
+        self.output_folders.add(str(out))
+        atomic_json(self.output_db,sorted(self.output_folders))
+
+    def validate_output(self, out, inp):
+        if out==inp or inp.is_relative_to(out):raise ValueError('출력은 입력과 같은 폴더 또는 입력의 상위 폴더로 지정할 수 없습니다. 입력 안의 별도 변환 하위 폴더는 가능합니다.')
+        if out==self.root or out.is_relative_to(self.root) or self.root.is_relative_to(out):raise ValueError('출력과 작업 상태 폴더는 분리하세요.')
+
+    def scan(self, folder, output=None):
         if not str(folder).strip(): raise ValueError('입력 폴더를 지정하세요.')
         folder = Path(folder).expanduser().resolve(strict=True)
         if not folder.is_dir(): raise ValueError('입력 폴더를 지정하세요.')
         if self.root == folder or self.root.is_relative_to(folder) or folder.is_relative_to(self.root): raise ValueError('작업 상태 폴더와 입력 폴더도 분리해야 합니다.')
+        if output and str(output).strip():
+            out=Path(output).expanduser().resolve()
+            self.validate_output(out,folder)
+            self.remember_output(out)
+        exclusions={Path(p).resolve() for p in self.output_folders}
+        exclusions.update(Path(j['output']).resolve().parent for j in self.jobs)
+        exclusions={p for p in exclusions if p!=folder and p.is_relative_to(folder)}
+        def excluded(p):
+            resolved=p.resolve()
+            return any(resolved==out or resolved.is_relative_to(out) for out in exclusions)
+        files=[]
+        for parent,dirs,names in os.walk(folder,followlinks=False):
+            dirs[:]=[d for d in dirs if not excluded(Path(parent)/d)]
+            files.extend(Path(parent)/name for name in names if not excluded(Path(parent)/name))
         rows = []
-        for p in sorted(folder.rglob('*'), key=natural):
+        for p in sorted(files, key=natural):
             if p.suffix.lower() not in ('.mp4', '.mkv') or not p.is_file(): continue
             try: rows.append(self.probe(p))
             except Exception as e: rows.append({'path': str(p), 'error': str(e)})
@@ -237,7 +261,7 @@ class Engine:
                 'warning':'파일명/크기는 단서일 뿐입니다. 실제 강의 연속성과 누락 여부를 직접 확인하세요.'})
         with self.lock:
             self.input_root = folder; self.catalog = rows; self.candidates = candidates
-        self.message = f'분석 완료: {len(rows)}개'
+        self.message = f'분석 완료: {len(rows)}개 · 출력 하위 폴더 {len(exclusions)}개 제외'+(' · '+', '.join(str(p) for p in sorted(exclusions)) if exclusions else '')
         return rows
 
     @staticmethod
@@ -259,10 +283,11 @@ class Engine:
             if not str(output).strip(): raise ValueError('출력 폴더를 지정하세요.')
             out = Path(output).expanduser().resolve(); inp = getattr(self, 'input_root', None)
             if inp is None: raise ValueError('먼저 입력 폴더를 분석하세요.')
-            if out == inp or out.is_relative_to(inp) or inp.is_relative_to(out): raise ValueError('입력과 출력 폴더는 서로 포함되지 않는 별도 폴더여야 합니다.')
+            self.validate_output(out,inp)
             allowed = {r['path']:r for r in self.catalog if 'error' not in r}
             resolved = [str(Path(p).resolve(strict=True)) for p in paths]
             if any(p not in allowed for p in resolved): raise ValueError('분석한 파일만 추가할 수 있습니다.')
+            if any(Path(p).is_relative_to(out) for p in resolved):raise ValueError('출력 폴더 안의 파일은 입력으로 추가할 수 없습니다. 출력 폴더를 지정한 뒤 다시 분석하세요.')
             if sample and cuts:raise ValueError('미리보기는 원본 시각 기준입니다. 구간 편집 설정을 함께 보내지 마세요.')
             rows = apply_ranges([self.probe(p) for p in resolved],{str(Path(k).resolve()):v for k,v in (cuts or {}).items()})
             trimmed=any('trim_start' in r for r in rows)
@@ -319,6 +344,7 @@ class Engine:
             if space['free'] < space['reserved_estimate'] + reserved: raise ValueError('동일 디스크의 전체 대기열을 위한 저장공간이 부족합니다.')
             j['space_estimate'] = space
             j['log'] = str(self.root/(jid+'.log'))
+            self.remember_output(out)
             self.jobs.append(j); self.save(); return j
 
     def estimate_bytes(self,j):

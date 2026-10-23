@@ -64,9 +64,42 @@ class Safety(unittest.TestCase):
     def test_scan_and_candidate(self):
         self.assertEqual(len(self.e.catalog),2); self.assertEqual(self.e.candidates[0]['sequence'],[1,2]); self.assertTrue(self.e.candidates[0]['consecutive'])
     def test_output_and_state_separation(self):
-        for out in (self.source,self.source/'out',self.source.parent):
+        for out in (self.source,self.source.parent):
             with self.assertRaises(ValueError): self.e.enqueue([str(self.a)],out)
         with self.assertRaises(ValueError): self.e.scan(self.area)
+    def test_nested_output_and_rescan_exclusion(self):
+        source=self.area/'nested-original';source.mkdir()
+        shutil.copy2(self.a,source/'a.mkv');shutil.copy2(self.b,source/'b.mkv')
+        self.source=source;self.a=source/'a.mkv';self.e.scan(source)
+        nested=self.source/'변환'
+        digest=hashlib.sha256(self.a.read_bytes()).hexdigest()
+        j=self.e.enqueue([str(self.a)],nested,encoder='libx265')
+        self.run_jobs();self.assertEqual(j['status'],'done',j)
+        self.e.output_folders.clear()  # older queues without a registry also exclude outputs
+        rows=self.e.scan(self.source)
+        self.assertEqual(len(rows),2)
+        self.assertEqual(hashlib.sha256(self.a.read_bytes()).hexdigest(),digest)
+        other=Engine(self.area/'other-state',FF,FP)
+        import json
+        self.assertIn(str(nested.resolve()),json.loads(self.e.output_db.read_text(encoding="utf-8")))
+        shutil.copy2(self.e.output_db,other.output_db)
+        other=Engine(self.area/'other-state',FF,FP)
+        self.assertEqual(len(other.scan(self.source)),2)
+    def test_explicit_output_excluded_before_first_enqueue(self):
+        source=self.area/'nested-original';source.mkdir()
+        shutil.copy2(self.a,source/'a.mkv');shutil.copy2(self.b,source/'b.mkv')
+        self.source=source;self.a=source/'a.mkv';self.e.scan(source)
+        nested=self.source/'変換';nested.mkdir()
+        shutil.copy2(self.a,nested/'old.mkv')
+        self.assertEqual(len(self.e.scan(self.source,output=nested)),2)
+        # A later output selection cannot accept an already catalogued input in it.
+        fresh=self.source/'later';fresh.mkdir();copy=fresh/'original.mkv';shutil.copy2(self.a,copy)
+        self.e.scan(self.source)
+        with self.assertRaisesRegex(ValueError,'출력 폴더 안'):
+            self.e.enqueue([str(copy)],fresh,encoder='libx265')
+        if os.name!='nt':
+            alias=self.area/'output-alias';alias.symlink_to(self.source,target_is_directory=True)
+            with self.assertRaises(ValueError):self.e.enqueue([str(self.a)],alias)
     def test_explicit_merge_approval(self):
         with self.assertRaises(ValueError): self.e.enqueue([str(self.a),str(self.b)],self.out)
     def test_full_x265_and_report(self):
