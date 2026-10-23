@@ -2,7 +2,7 @@
 import re,string,unicodedata
 from pathlib import Path
 
-def stem_for(source,template='{name}',index=1,mode='압축'):
+def stem_for(source,template='{name}',index=1,mode='압축',extension='mkv'):
     if not isinstance(template,str) or not template.strip():raise ValueError('저장 이름 규칙을 입력하세요. 기본값은 {name}입니다.')
     if not isinstance(index,int) or not 1<=index<=1000000:raise ValueError('파일 순번 범위를 확인하세요.')
     if len(template)>500:raise ValueError('저장 이름 규칙은 500자 이하로 입력하세요.')
@@ -12,8 +12,8 @@ def stem_for(source,template='{name}',index=1,mode='압축'):
             if field is not None and (field not in values or spec or conversion):raise ValueError()
         value=template.format(**values).strip()
     except (ValueError,KeyError,IndexError):raise ValueError('이름 규칙에는 {name}, {n}, {mode}만 사용할 수 있습니다.') from None
-    if template.lower().endswith('.mkv'):value=value[:-4]
-    elif template.lower().endswith(('.mp4','.avi','.mov')):raise ValueError('결과는 MKV 형식입니다. 확장자 없이 이름을 입력하세요 (.mkv 자동 추가).')
+    if template.lower().endswith(('.mkv','.mov')):value=value[:-4]
+    elif template.lower().endswith(('.mp4','.avi')):raise ValueError('확장자 없이 이름을 입력하세요. 선택 코덱에 맞춰 .mkv 또는 .mov를 자동 추가합니다.')
     if template=='{name}' and mode!='압축':value+='-'+mode
     # Source names valid on Mac can contain characters forbidden on Windows.
     value=re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f]','_',value).rstrip(' .')
@@ -29,7 +29,7 @@ def occupied_names(output,reserved):
     occupied.update(key(Path(p).name) for p in reserved if Path(p).parent==output)
     return occupied
 
-def allocate(output,stem,reserved,occupied=None):
+def allocate(output,stem,reserved,occupied=None,extension="mkv"):
     output=Path(output)
     # Leave room for extension, collision numbers, and .partial/.segments sidecars.
     budget=200
@@ -41,7 +41,7 @@ def allocate(output,stem,reserved,occupied=None):
     stem=stem.rstrip(' .')
     if occupied is None:occupied=occupied_names(output,reserved)
     for number in range(1,1000001):
-        name=stem+('' if number==1 else f' ({number})')+'.mkv'
+        name=stem+('' if number==1 else f' ({number})')+'.'+extension
         if not any(key(name+suffix) in occupied for suffix in ('','.partial','.segments')):
             occupied.add(key(name))
             return output/name

@@ -193,6 +193,25 @@ class Safety(unittest.TestCase):
         self.assertEqual(len(self.e.jobs),3)
         with self.assertRaises(ValueError):self.add(name_template='{bad}')
         self.assertEqual(len(self.e.jobs),3)
+    def test_software_codec_roundtrips_and_prores_mov(self):
+        available=self.e.capabilities()
+        for encoder,codec in [('libx264','h264'),('libaom-av1','av1'),('libsvtav1','av1'),('prores_ks','prores')]:
+            if encoder not in available:continue
+            j=self.e.enqueue([str(self.a)],self.out,encoder=encoder,sample=[0,1])
+            self.run_jobs();self.assertEqual(j['status'],'done',j)
+            result=self.e.probe(j['output']);self.assertEqual(result['streams'][0]['codec_name'],codec)
+            if codec=='prores':
+                self.assertTrue(j['output'].endswith('.mov'))
+                self.assertEqual(result['streams'][1]['codec_name'],'pcm_s16le')
+                source=Path(j['output']);folder=self.area/'ten-bit-input';folder.mkdir();copied=folder/'prores.mov';shutil.copy2(source,copied)
+                self.e.scan(folder);converted=self.e.enqueue([str(copied)],self.out,encoder='libx264')
+                self.run_jobs();self.assertEqual(converted['status'],'done',converted)
+                self.e.scan(self.source)
+    def test_prores_edited_merge(self):
+        j=self.e.enqueue([str(self.a),str(self.b)],self.out,encoder='prores_ks',approved=True,normalize=True,prores_profile=0,cuts={str(self.a):{'start':0,'end':1,'approved':True},str(self.b):{'start':0,'end':1,'approved':True}})
+        self.run_jobs();self.assertEqual(j['status'],'done',j)
+        self.assertTrue(j['output'].endswith('.mov'))
+        self.assertEqual(self.e.output_names([str(self.a)],self.out,encoder='prores_ks')['names'][0].split('.')[-1],'mov')
     def test_existing_output_never_overwritten(self):
         j=self.add(); target=Path(j['output']); target.write_bytes(b'keep')
         self.run_jobs(); self.assertEqual(j['status'],'failed'); self.assertEqual(target.read_bytes(),b'keep')
