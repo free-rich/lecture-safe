@@ -55,7 +55,7 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
                     if engine.snapshot()['running'] or not busy.acquire(blocking=False): raise ValueError('다른 작업이 진행 중입니다.')
                     def run():
                         try:
-                            if path=='/scan': engine.scan(data['folder'])
+                            if path=='/scan': engine.scan(data['folder'],data.get('output'))
                             elif path=='/analyze-tails':engine.analyze_tails(**data)
                             elif path=='/analyze-tail':engine.analyze_tail(**data)
                             elif path=='/check-nvidia': engine.check_nvidia(data.get('gpu_index'))

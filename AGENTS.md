@@ -5,7 +5,7 @@ Read README.md and DEVELOPMENT.md before editing. These rules apply to all contr
 ## Protect recordings and active work
 
 - Never modify or delete input media. Never automatically delete final output media.
-- Keep input, output and runtime state folders separate. Preserve the explicit merge approval requirement.
+- Keep originals outside the output directory and runtime state separate. A dedicated output subdirectory beneath the scanned input root is supported; prune registered output directories during scans and reject selecting files inside the output directory. Preserve the explicit merge approval requirement.
 - Never restart or stop a running encoder or verifier merely to deploy a source change. Check the live status first. Prefer dashboard-only updates that require only a browser reload. If backend changes require a restart, wait for active work to finish or obtain the user's instruction to stop it.
 - Never initialize a second Engine against an active encoder state directory: initialization performs crash recovery and writes queue.json. Use read-only HTTP /state to inspect a running instance.
 - Use temporary synthetic media for tests. Do not scan a user's recording library or run expensive checks on their recordings unless authorized.
