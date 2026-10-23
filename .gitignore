@@ -56,3 +56,7 @@ timing.json
 
 # Per-installation hardware identity
 machine-id.json
+
+# Local automation definitions and authenticated discovery
+schedules.json
+connection.json

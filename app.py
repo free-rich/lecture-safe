@@ -10,6 +10,8 @@ from engine import Engine
 def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
     token = __import__('os').environ.get('LECTURE_SAFE_SESSION_TOKEN') or secrets.token_urlsafe(32)
     busy = threading.Lock()
+    from scheduling import Scheduler
+    scheduler = Scheduler(engine, busy)
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args): pass
         def send(self,data,status=200,mime='application/json'):
@@ -23,7 +25,9 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
             if not self.authorized(): return self.send({'error':'접근 거부'},403)
             path=urlparse(self.path).path
             if path=='/': return self.send(Path(__file__).with_name('dashboard.html').read_bytes().replace(b'__TOKEN__',token.encode()),mime='text/html; charset=utf-8')
-            if path=='/state': return self.send(engine.snapshot())
+            if path=='/state':
+                snapshot=engine.snapshot();snapshot['scheduling']=scheduler.snapshot();return self.send(snapshot)
+            if path=='/schedules': return self.send(scheduler.snapshot())
             if path=='/report': return self.send(engine.report().read_bytes(),mime='text/csv; charset=utf-8')
             if path.startswith('/frame/'):
                 name=path.removeprefix('/frame/')
@@ -40,18 +44,27 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
                 if not 0<length<5000000: raise ValueError('요청 크기 초과')
                 data=json.loads(self.rfile.read(length))
                 path=urlparse(self.path).path
+                if path=='/browser':webbrowser.open(url);return self.send({'ok':True})
+                if path=='/schedules/save': return self.send(scheduler.create(**data))
+                if path.startswith('/schedules/'):
+                    return self.send(scheduler.action(path.rsplit('/',1)[-1], **data))
                 if path=='/output-names':return self.send(engine.output_names(**data))
                 if path=='/estimate':return self.send(engine.estimate_selection(**data))
                 if path=='/stop-tail':engine.stop_tail();return self.send({'ok':True})
-                if path=='/stop': engine.halt(); return self.send({'ok':True})
+                if path=='/stop':
+                    scheduler.action('pause',paused=True);engine.halt();return self.send({'ok':True})
                 if path=='/start':
-                    if busy.locked(): raise ValueError('분석/도구 확인 중입니다.')
-                    engine.start(); return self.send({'ok':True})
+                    if not busy.acquire(blocking=False): raise ValueError('분석/도구 확인 중입니다.')
+                    try: engine.start()
+                    finally: busy.release()
+                    return self.send({'ok':True})
                 if path=='/remove': return self.send(engine.remove(jid=data.get('id'),pending_only=data.get('pending_only') is True))
                 if path=='/retry': engine.retry(data['id']); return self.send({'ok':True})
                 if path=='/enqueue':
-                    if busy.locked(): raise ValueError('분석 중입니다.')
-                    return self.send(engine.enqueue(**data))
+                    if not busy.acquire(blocking=False): raise ValueError('분석 중입니다.')
+                    try: result=engine.enqueue(**data)
+                    finally: busy.release()
+                    return self.send(result)
                 if path in ('/scan','/capabilities','/check-nvidia','/check-encoder','/analyze-tail','/analyze-tails'):
                     if engine.snapshot()['running'] or not busy.acquire(blocking=False): raise ValueError('다른 작업이 진행 중입니다.')
                     def run():
@@ -87,10 +100,17 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
         threading.Thread(target=serve_verifier,args=(verifier,server.server_port+1),daemon=True).start()
     url=f'http://{host}:{server.server_port}/?token={token}'
     if not getattr(__import__('sys'),'frozen',False) and __import__('sys').stdout: print('Lecture Safe:',url,flush=True)
+    connection=engine.root/'connection.json'
+    connection.write_text(json.dumps({'url':url,'pid':__import__('os').getpid()}),encoding='utf-8')
+    if __import__('os').name!='nt':connection.chmod(0o600)
+    scheduler.start()
     if ready: ready(url,server,verifier)
     if browser: webbrowser.open(url)
     try: server.serve_forever(poll_interval=0.2)
     finally:
+        scheduler.stop.set()
+        if scheduler.thread:scheduler.thread.join(timeout=15)
+        connection.unlink(missing_ok=True)
         engine.halt();engine.stop_tail()
         if verifier: verifier.engine.halt()
         if engine.worker: engine.worker.join(timeout=15)

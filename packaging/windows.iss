@@ -30,6 +30,7 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 [Icons]
 Name: "{group}\Lecture Safe"; Filename: "{app}\Lecture Safe.exe"
 Name: "{autodesktop}\Lecture Safe"; Filename: "{app}\Lecture Safe.exe"
+Name: "{group}\Lecture Safe Background"; Filename: "{app}\Lecture Safe.exe"; Parameters: "--background"
 [Code]
 function NextButtonClick(CurPageID: Integer): Boolean;
 begin
