@@ -29,6 +29,7 @@ def main():
     if sys.platform=='win32':
         os.environ['QT_API']='pyside6'
         import ctypes
+        app_mutex=ctypes.windll.kernel32.CreateMutexW(None,False,'Local\\LectureSafeDesktop')
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('io.lecturesafe.desktop')
     import webview
     p=argparse.ArgumentParser();p.add_argument('--state');p.add_argument('--smoke-test',action='store_true');p.add_argument('--gui-smoke-test',action='store_true');a=p.parse_args()
@@ -58,7 +59,7 @@ def main():
     api.window=window
     window.events.loaded+=loaded.set
     def closing():
-        active=bool(engine.worker and engine.worker.is_alive())
+        active=bool(engine.worker and engine.worker.is_alive()) or any(c.get('status')=='checking' for c in engine.tail_checks.values())
         v=context.get('verifier');active=active or bool(v and v.thread and v.thread.is_alive())
         if active:return window.create_confirmation_dialog('진행 중인 작업','앱을 닫으면 현재 변환/재검사가 중단됩니다. 다음 실행에서 처음부터 재개할 수 있습니다. 종료할까요?')
         return True
@@ -69,8 +70,8 @@ def main():
             if not loaded.wait(45):raise RuntimeError('GUI page did not load')
             deadline=time.monotonic()+15
             while True:
-                info=window.evaluate_js("({title:document.title,encoder:document.getElementById('encoder').value,bridge:!!(window.pywebview&&window.pywebview.api&&window.pywebview.api.choose_folder),dashboard:typeof enqueue==='function',timingControls:!!(document.getElementById('prequeueEstimate')&&document.getElementById('timingSummary')),nvidiaButton:!!document.getElementById('checkNvidia'),nvencOption:!!document.querySelector('option[value=hevc_nvenc]')})")
-                if info and info.get('bridge') and info.get('dashboard') and info.get('timingControls') and info.get('nvidiaButton') and info.get('nvencOption') and (sys.platform!='win32' or info.get('encoder')=='libx265'):break
+                info=window.evaluate_js("({title:document.title,encoder:document.getElementById('encoder').value,bridge:!!(window.pywebview&&window.pywebview.api&&window.pywebview.api.choose_folder),dashboard:typeof enqueue==='function',editControls:!!(document.getElementById('cutPanel')&&document.getElementById('hardwareInfo')),timingControls:!!(document.getElementById('prequeueEstimate')&&document.getElementById('timingSummary')),nvidiaButton:!!document.getElementById('checkNvidia'),nvencOption:!!document.querySelector('option[value=hevc_nvenc]')})")
+                if info and info.get('bridge') and info.get('dashboard') and info.get('editControls') and info.get('timingControls') and info.get('nvidiaButton') and info.get('nvencOption') and (sys.platform!='win32' or info.get('encoder')=='libx265'):break
                 if time.monotonic()>deadline:raise RuntimeError('GUI bridge/dashboard did not initialize: '+repr(info))
                 time.sleep(.25)
             if sys.platform=='win32' and 'clr' in sys.modules:raise RuntimeError('Unexpected CLR dependency')

@@ -17,7 +17,7 @@ for tool in (a.ffmpeg,a.ffprobe):
 command=[sys.executable,'-m','PyInstaller','--noconfirm','--clean','--windowed','--onedir','--name','Lecture Safe','--distpath',str(a.destination),'--workpath',str(a.work/'pyinstaller'),'--specpath',str(a.work),'--add-data',str(root/'dashboard.html')+os.pathsep+'.','--add-data',str(licenses)+os.pathsep+'licenses','--add-data',str(root/'LICENSE')+os.pathsep+'licenses','--add-binary',str(Path(a.ffmpeg).resolve())+os.pathsep+'tools','--add-binary',str(Path(a.ffprobe).resolve())+os.pathsep+'tools','--collect-all','webview','--exclude-module','PyQt5','--exclude-module','PyQt6','--exclude-module','PySide2','--exclude-module','pythonnet','--exclude-module','clr','--exclude-module','clr_loader']
 command+=['--add-data',str(root/'assets')+os.pathsep+'assets','--icon',str(root/'assets'/('lecture-safe.icns' if sys.platform=='darwin' else 'lecture-safe.ico'))]
 if sys.platform=='win32':
-    command+=['--hidden-import','PySide6.QtWebEngineWidgets','--hidden-import','PySide6.QtWebEngineCore','--hidden-import','PySide6.QtWebChannel','--exclude-module','webview.platforms.winforms','--exclude-module','webview.platforms.edgechromium']
+    command+=['--contents-directory','r','--hidden-import','PySide6.QtWebEngineWidgets','--hidden-import','PySide6.QtWebEngineCore','--hidden-import','PySide6.QtWebChannel','--exclude-module','webview.platforms.winforms','--exclude-module','webview.platforms.edgechromium']
 else:command+=['--exclude-module','PySide6']
 if sys.platform=='darwin':command+=['--osx-bundle-identifier','io.lecturesafe.desktop','--target-arch',platform.machine()]
 command+=[str(root/'desktop.py')]
@@ -33,6 +33,9 @@ if sys.platform=='darwin':
         archive=a.destination/('Lecture-Safe-macOS-'+platform.machine()+'.zip')
         subprocess.run(['ditto','-c','-k','--keepParent',str(bundle),str(archive)],check=True)
 if sys.platform=='win32':
+    paths=[len(str(p.relative_to(a.destination/'Lecture Safe'))) for p in (a.destination/'Lecture Safe').rglob('*') if p.is_file()]
+    assert max(paths)<=140, 'Packaged paths exceed safe short-install limit'
+    print('Longest relative Windows path:',max(paths))
     assert not list((a.destination/'Lecture Safe').rglob('Python.Runtime.dll')), 'CLR must not be bundled'
     assert list((a.destination/'Lecture Safe').rglob('QtWebEngineProcess.exe')), 'Missing Qt browser subprocess'
 print('Built native desktop app at',a.destination)

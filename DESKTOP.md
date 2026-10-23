@@ -42,3 +42,5 @@ Windows 빌드는 GitHub Actions의 **Desktop builds**에서 수행합니다. �
 Windows에서도 exe에 동일한 인자를 사용합니다. 결과는 테스트 상태 폴더의 smoke-test.json에 저장됩니다. `--smoke-test`는 네이티브 창을 띄우지 않으므로 GUI 실행 테스트를 대체하지 않습니다.
 
 Windows는 pywebview Qt/PySide6 렌더러를 사용하며 CLR 관련 모듈을 배포에서 제외합니다. CI는 실제 네이티브 창, 대시보드 JavaScript 실행과 폴더 선택 브리지 등록까지 검사합니다 (`--gui-smoke-test`). 아이콘 원본은 `assets/lecture-safe.png`, ICO/ICNS이며 `packaging/make_icons.py`로 재생성합니다(개발용 Pillow 필요).
+
+최신 Windows 배포는 Inno Setup 설치본을 기본으로 제공합니다. ZIP에는 설치 EXE 하나와 안내만 있어 탐색기의 긴 파일명 건너뛰기를 피합니다. 설치 경로는 기본값 `{localappdata}\LS`를 권장하며 100자 이하로 제한합니다. 내부 파일은 짧은 `r` 폴더에 포함됩니다. 설치는 현재 작업을 자동 종료하지 않습니다. 설치 검증은 원본 패키지와 설치된 파일을 전수 해시 비교하고 설치 위치에서 GUI를 실행합니다.

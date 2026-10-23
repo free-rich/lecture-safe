@@ -2,6 +2,8 @@
 from __future__ import annotations
 import csv, hashlib, json, math, os, re, shutil, subprocess, sys, threading, time, uuid
 from pathlib import Path
+from environment import environment, storage_id
+from editing import apply_ranges, kept_duration, analyze as analyze_tail_media
 from timing import profile as timing_profile, estimate as time_estimate, sum_estimates, history_index
 
 ENCODERS = ('hevc_videotoolbox', 'libx265', 'hevc_qsv', 'hevc_nvenc')
@@ -30,6 +32,8 @@ class Engine:
         self.ffprobe = ffprobe or os.environ.get('FFPROBE', 'ffprobe')
         self.lock = threading.RLock(); self.stop = threading.Event(); self.worker = None
         self.nvidia_check = {}; self.proc = None; self.progress = {}; self.message = ''; self.catalog = []; self.candidates = []
+        self.environment=environment(self.root,self.ffmpeg)
+        self.tail_checks={};self.tail_stop=threading.Event();self.tail_proc=None
         self._clock=None
         self.timing_db=self.root/'timing.json'
         self.time_history=json.loads(self.timing_db.read_text(encoding='utf-8')) if self.timing_db.exists() else []
@@ -65,20 +69,21 @@ class Engine:
         if self._clock:self._clock.update(phase=phase,phase_start=time.monotonic())
         self.progress.pop('remaining_seconds',None)
 
-    def estimate_selection(self,paths,encoder=None,bitrate=2500,crf=26,audio_mode='preserve',merge=False,normalize=False):
+    def estimate_selection(self,paths,encoder=None,bitrate=2500,crf=26,audio_mode='preserve',merge=False,normalize=False,cuts=None,gpu_index=None,output=None):
         with self.lock:
             paths=[str(Path(p).resolve()) for p in paths]
             rows={r['path']:r for r in self.catalog if 'error' not in r}
             if any(p not in rows for p in paths):raise ValueError('분석한 파일을 선택하세요.')
-            sources=[rows[p] for p in dict.fromkeys(paths)]
+            sources=apply_ranges([rows[p] for p in dict.fromkeys(paths)],{str(Path(k).resolve()):v for k,v in (cuts or {}).items()},require_approval=False)
             groups=[sources] if merge and sources else [[r] for r in sources]
-            plans=[dict(sources=g,duration=sum(r['duration'] for r in g),encoder=encoder or ('hevc_videotoolbox' if sys.platform=='darwin' else 'libx265'),bitrate=int(bitrate),crf=int(crf),audio_mode=audio_mode,normalization=bool(merge and normalize),sample=None) for g in groups]
+            plans=[dict(sources=g,duration=sum(kept_duration(r) for r in g),encoder=encoder or ('hevc_videotoolbox' if sys.platform=='darwin' else 'libx265'),bitrate=int(bitrate),crf=int(crf),audio_mode=audio_mode,normalization=bool(merge and normalize),sample=None,environment_id=self.environment['id'],gpu_index=self.gpu_index(gpu_index) if encoder=='hevc_nvenc' else None,storage_id=storage_id(output)) for g in groups]
             index=history_index(self.time_history)
             estimates=[time_estimate(j,index) for j in plans]
             return dict(sum_estimates(estimates),estimates=estimates,duration=sum(r['duration'] for r in sources))
 
     def job_timing(self,j,index=None):
-        e=time_estimate(j,self.time_history if index is None else index)
+        plan=dict(j,execution_environment_id=self.environment['id']) if j['status']!='done' else j
+        e=time_estimate(plan,self.time_history if index is None else index)
         result={'estimate':e,'elapsed_seconds':j.get('elapsed_seconds',0),'approximate':j.get('timing_approximate',False)}
         active=self._clock and self._clock['job']['id']==j['id']
         if active:
@@ -102,7 +107,7 @@ class Engine:
         duration = float(d.get('format', {}).get('duration', 0))
         if not math.isfinite(duration) or duration <= 0: raise ValueError('유효한 전체 길이가 없습니다.')
         if not any(s['codec_type'] == 'video' and not s.get('disposition', {}).get('attached_pic') for s in d['streams']): raise ValueError('영상 스트림이 없습니다.')
-        return {'path': str(Path(path).resolve()), 'duration': duration, 'streams': d['streams'], **fingerprint(path)}
+        return {'source_device':str(Path(path).stat().st_dev),'path': str(Path(path).resolve()), 'duration': duration, 'streams': d['streams'], **fingerprint(path)}
 
     def capabilities(self):
         p = subprocess.run([self.ffmpeg, '-hide_banner', '-encoders'], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=20, **process_options())
@@ -114,14 +119,22 @@ class Engine:
         # Pascal (GTX 1050) supports HEVC but not HEVC B frames.
         return ['-preset','p4','-bf','0']
 
-    def check_nvidia(self):
+    @staticmethod
+    def gpu_index(value):
+        if value in (None,'','auto'):return None
+        index=int(value)
+        if index<0 or index>31:raise ValueError('유효한 NVIDIA GPU 번호를 선택하세요.')
+        return index
+
+    def check_nvidia(self,gpu_index=None):
         """Exercise the actual driver/encoder using generated frames, never user media."""
+        gpu_index=self.gpu_index(gpu_index)
         with self.lock:
             if self.worker and self.worker.is_alive():raise ValueError('인코딩 완료 후 NVIDIA 검사를 실행하세요.')
             self.nvidia_check={'status':'checking'}
         log=self.root/'nvidia-check.log'
-        result={'log':str(log),'completed':time.time()}
-        command=[self.ffmpeg,'-hide_banner','-nostdin','-loglevel','warning','-f','lavfi','-i','color=c=black:s=1280x720:r=30','-frames:v','12','-an','-c:v','hevc_nvenc','-pix_fmt','yuv420p','-b:v','2500k',*self.nvenc_options(),'-f','null','-']
+        result={'log':str(log),'completed':time.time(),'gpu_index':gpu_index}
+        command=[self.ffmpeg,'-hide_banner','-nostdin','-loglevel','warning','-f','lavfi','-i','color=c=black:s=1280x720:r=30','-frames:v','12','-an','-c:v','hevc_nvenc','-pix_fmt','yuv420p','-b:v','2500k',*self.nvenc_options(),*(['-gpu',str(gpu_index)] if gpu_index is not None else []),'-f','null','-']
         try:
             if 'hevc_nvenc' not in self.capabilities():raise ValueError('현재 FFmpeg에 hevc_nvenc 인코더가 없습니다.')
             p=subprocess.run(command,capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=30,**process_options())
@@ -133,6 +146,30 @@ class Engine:
             result.update(status='failed',message='NVIDIA HEVC 사용 불가 · NVIDIA 그래픽 드라이버와 GPU 지원 여부를 확인하세요. libx265 또는 Intel QSV를 사용할 수 있습니다.',detail=str(error)[-6000:])
         with self.lock:self.nvidia_check=result
         return result
+
+    def analyze_tail(self,path,lookback=1800,min_idle=60):
+        path=str(Path(path).resolve())
+        row=next((r for r in self.catalog if r['path']==path and 'error' not in r),None)
+        if row is None:raise ValueError('분석한 파일만 검사할 수 있습니다.')
+        lookback=float(lookback);min_idle=float(min_idle)
+        if not 5<=lookback<=14400 or not 2<=min_idle<=600:raise ValueError('검사 범위 5초–4시간, 최소 지속 2–600초')
+        if self.worker and self.worker.is_alive():raise ValueError('인코딩 완료 후 끝부분 검사를 실행하세요.')
+        self.tail_stop.clear();self.tail_checks[path]={'status':'checking','phase':'준비','percent':0}
+        def update(phase,percent):self.tail_checks[path].update(phase=phase,percent=percent)
+        def register(proc):self.tail_proc=proc
+        try:
+            if fingerprint(path)!={k:row[k] for k in ('size','mtime_ns')}:raise ValueError('원본이 변경되었습니다. 다시 분석하세요.')
+            result=analyze_tail_media(self.ffmpeg,row,lookback,min_idle,self.root/('tail-'+hashlib.sha256(path.encode()).hexdigest()[:12]+'.log'),self.tail_stop,update,register)
+            if fingerprint(path)!={k:row[k] for k in ('size','mtime_ns')}:raise ValueError('검사 중 원본 변경 감지')
+            self.tail_checks[path]=dict(result,status='done')
+        except Exception as error:self.tail_checks[path]={'status':'failed','error':str(error)}
+        finally:self.tail_proc=None
+        return self.tail_checks[path]
+
+    def stop_tail(self):
+        self.tail_stop.set()
+        proc=self.tail_proc
+        if proc:self.terminate(proc)
 
     def scan(self, folder):
         if not str(folder).strip(): raise ValueError('입력 폴더를 지정하세요.')
@@ -169,7 +206,7 @@ class Engine:
         keys = ('codec_type','codec_name','profile','width','height','pix_fmt','r_frame_rate','time_base','sample_rate','channels','channel_layout','extradata_hash')
         return [tuple(s.get(k) for k in keys) for s in row['streams']]
 
-    def enqueue(self, paths, output, encoder=None, bitrate=2500, crf=26, approved=False, sample=None, normalize=False, audio_mode="preserve"):
+    def enqueue(self, paths, output, encoder=None, bitrate=2500, crf=26, approved=False, sample=None, normalize=False, audio_mode="preserve", cuts=None, gpu_index=None):
         with self.lock:
             if audio_mode not in ('preserve','stereo','mono'): raise ValueError('사운드는 원본 유지, 스테레오 또는 모노를 선택하세요.')
             encoder = encoder or ('hevc_videotoolbox' if sys.platform=='darwin' else 'libx265')
@@ -187,7 +224,11 @@ class Engine:
             allowed = {r['path']:r for r in self.catalog if 'error' not in r}
             resolved = [str(Path(p).resolve(strict=True)) for p in paths]
             if any(p not in allowed for p in resolved): raise ValueError('분석한 파일만 추가할 수 있습니다.')
-            rows = [self.probe(p) for p in resolved]
+            if sample and cuts:raise ValueError('미리보기는 원본 시각 기준입니다. 구간 편집 설정을 함께 보내지 마세요.')
+            rows = apply_ranges([self.probe(p) for p in resolved],{str(Path(k).resolve()):v for k,v in (cuts or {}).items()})
+            trimmed=any('trim_start' in r for r in rows)
+            if trimmed and any(any(t['codec_type'] not in ('video','audio') for t in r['streams']) for r in rows):raise ValueError('구간 편집은 영상/오디오 구성만 지원합니다. 자막/첨부 트랙이 있는 원본은 별도 보존하세요.')
+            if trimmed and len(rows)>1 and not normalize:raise ValueError('구간을 편집해 병합하려면 ‘형식을 맞춰 병합’을 명시적으로 체크하세요.')
             if any(any(r[k] != allowed[r['path']][k] for k in ('size','mtime_ns')) for r in rows): raise ValueError('분석 이후 원본이 변경되었습니다. 다시 분석하세요.')
             if any(any(c in p for c in '\n\r\x00') for p in resolved): raise ValueError('줄바꿈이 포함된 경로는 지원하지 않습니다.')
             if len(rows)>1 and not normalize and any(self.signature(r) != self.signature(rows[0]) for r in rows[1:]): raise ValueError('스트림의 FPS·오디오 채널·코덱·시간기준이 다릅니다. 병합 설정에서 ‘형식을 맞춰 병합’을 선택하세요. 영상·오디오를 동일 형식으로 변환합니다.')
@@ -217,7 +258,11 @@ class Engine:
                 expected = expected or json.loads(json.dumps(rows[0]))
                 for stream in expected['streams']:
                     if stream['codec_type']=='audio': stream.update(codec_name='aac',sample_rate='48000',channels=1 if audio_mode=='mono' else 2,channel_layout='mono' if audio_mode=='mono' else 'stereo')
-            duration = sum(r['duration'] for r in rows)
+            if trimmed and not normalize:
+                expected=expected or json.loads(json.dumps(rows[0]))
+                for stream in expected['streams']:
+                    if stream['codec_type']=='audio':stream['codec_name']='aac'
+            duration = sum(kept_duration(r) for r in rows)
             if sample:
                 if len(rows)!=1: raise ValueError('미리보기는 대표 파일 한 개를 선택하세요.')
                 start, length = map(float, sample)
@@ -226,7 +271,7 @@ class Engine:
             out.mkdir(parents=True, exist_ok=True)
             jid = uuid.uuid4().hex[:12]
             target = out / (Path(resolved[0]).stem + ('-preview-' if sample else '-hevc-') + jid + '.mkv')
-            j = {'id':jid,'input_root':str(inp),'sources':rows,'output':str(target),'encoder':encoder,'audio_mode':audio_mode,'bitrate':bitrate,'crf':crf,'approved':approved,'normalization':normalization,'expected':expected,'sample':sample,'duration':duration,'status':'pending','created':time.time()}
+            j = {'id':jid,'input_root':str(inp),'sources':rows,'output':str(target),'encoder':encoder,'audio_mode':audio_mode,'bitrate':bitrate,'crf':crf,'approved':approved,'normalization':normalization,'expected':expected,'sample':sample,'duration':duration,'status':'pending','created':time.time(),'environment_id':self.environment['id'],'gpu_index':self.gpu_index(gpu_index) if encoder=='hevc_nvenc' else None,'storage_id':storage_id(output)}
             j['estimate_at_enqueue']=time_estimate(j,self.time_history)
             if j['estimate_at_enqueue']['known']:j['estimated_total_seconds']=j['estimate_at_enqueue']['total_seconds']
             space = self.check_space(j)
@@ -262,11 +307,14 @@ class Engine:
 
     def command(self,j,part):
         cmd = [self.ffmpeg,'-hide_banner','-nostdin','-n','-loglevel','warning']
+        cut=j['sources'][0] if len(j['sources'])==1 and not j['sample'] and 'trim_start' in j['sources'][0] else None
         if j['sample']: cmd += ['-ss',str(j['sample'][0])]
+        elif cut:cmd += ['-ss',str(cut['trim_start'])]
         cmd += self.input_args(j)
         if j['sample']: cmd += ['-t',str(j['sample'][1])]
+        elif cut:cmd += ['-t',str(kept_duration(cut))]
         cmd += ['-map','0','-map_metadata','0','-map_chapters','0','-c','copy','-c:v',j['encoder'],'-pix_fmt','yuv420p']
-        if j['sample']: cmd += ['-c:a','aac','-b:a','192k']
+        if j['sample'] or cut: cmd += ['-c:a','aac','-b:a','192k']
         if j.get('audio_mode') in ('mono','stereo'):
             cmd += ['-c:a','aac','-b:a','96k' if j['audio_mode']=='mono' else '192k','-ar','48000','-ac','1' if j['audio_mode']=='mono' else '2']
         if j.get('_normalize_part'):
@@ -276,7 +324,9 @@ class Engine:
         else:
             cmd += ['-b:v',str(j['bitrate'])+'k']
             if j['encoder']=='hevc_videotoolbox': cmd += ['-allow_sw','0']
-            if j['encoder']=='hevc_nvenc': cmd += self.nvenc_options()
+            if j['encoder']=='hevc_nvenc':
+                cmd += self.nvenc_options()
+                if j.get('gpu_index') is not None:cmd += ['-gpu',str(j['gpu_index'])]
         return cmd+['-progress','pipe:1','-nostats','-f','matroska',str(part)]
 
     def normalized_merge(self,j,part,log):
@@ -286,9 +336,9 @@ class Engine:
             if self.stop.is_set():raise Stopped()
             clip=directory/(str(i)+'.mkv')
             if clip.exists():clip.unlink()
-            sub=dict(j,sources=[source],sample=None,_normalize_part=True,duration=source['duration'])
+            sub=dict(j,sources=[source],sample=None,_normalize_part=True,duration=kept_duration(source))
             self.progress.update(stage=f'형식 통일 {i+1}/{len(j["sources"])}',percent=0)
-            self.run_process(self.command(sub,clip),log,source['duration'])
+            self.run_process(self.command(sub,clip),log,kept_duration(source))
             normalized.append(self.probe(clip))
         if any(self.signature(r)!=self.signature(normalized[0]) for r in normalized[1:]):
             raise ValueError('형식을 통일한 중간 파일의 스트림이 일치하지 않아 병합을 중단했습니다.')
@@ -377,6 +427,7 @@ class Engine:
             if j['status'] not in ('pending','interrupted'): continue
             part = Path(j['output']+'.partial'); log = self.root/(j['id']+'.log')
             with self.lock:
+                j['execution_environment_id']=self.environment['id']
                 j['estimate_at_start']=time_estimate(j,self.time_history)
                 if j['estimate_at_start']['known']:j['estimated_at_start_seconds']=j['estimate_at_start']['total_seconds']
                 j.update(started_at=time.time(),finished_at=None,attempts=j.get('attempts',0)+1)
@@ -468,7 +519,7 @@ class Engine:
             for j in self.jobs:
                 key=(j['encoder'],j['bitrate'],j['crf'],j.get('audio_mode','preserve'))
                 if j['status'] in ('pending','interrupted'):pending_totals[key]=pending_totals.get(key,0)+j['duration']
-                if j['status']=='done' and j.get('speed',0)>0 and j.get('duration',0)>0 and 'validation_seconds' in j:legacy_refs[key]=j
+                if j['status']=='done' and j.get('execution_environment_id',j.get('environment_id'))==self.environment['id'] and j.get('speed',0)>0 and j.get('duration',0)>0 and 'validation_seconds' in j:legacy_refs[key]=j
             for key,j in legacy_refs.items():
                 pending=pending_totals.get(key,0)
                 estimates.append({'reference':j['id'],'encoder':j['encoder'],'speed':j['speed'],'validation_hours_per_media_hour':j['validation_seconds']/j['duration'],'remaining_encode_hours':pending/j['speed']/3600,'remaining_validation_hours':pending*j['validation_seconds']/j['duration']/3600,'note':'동일 설정 기준, 내용·해상도·발열·디스크에 따라 달라짐'})
@@ -485,4 +536,4 @@ class Engine:
                     else:wait_known=False
             remaining=[({'known':True,'total_seconds':j['timing']['remaining_seconds']} if 'remaining_seconds' in j['timing'] else {'known':False}) for j in jobs if j['status'] in ('pending','interrupted','encoding','validating')]
             summary=dict(sum_estimates(remaining),completed=sum(j['status']=='done' for j in jobs),completed_seconds=sum(j.get('elapsed_seconds',0) for j in jobs if j['status']=='done'),queue_elapsed_seconds=sum(j.get('elapsed_seconds',0) for j in jobs),history_seconds=sum(r.get('elapsed_seconds',0) for r in self.time_history),history_attempts=len(self.time_history),history_approximate=any(r.get('approximate') for r in self.time_history))
-            return json.loads(json.dumps({'platform':sys.platform,'nvidia_check':self.nvidia_check,'catalog':self.catalog,'candidates':self.candidates,'jobs':jobs,'timing_summary':summary,'progress':self.progress,'message':self.message,'estimates':estimates,'running':bool(self.worker and self.worker.is_alive())}))
+            return json.loads(json.dumps({'platform':sys.platform,'nvidia_check':self.nvidia_check,'environment':self.environment,'tail_checks':self.tail_checks,'catalog':self.catalog,'candidates':self.candidates,'jobs':jobs,'timing_summary':summary,'progress':self.progress,'message':self.message,'estimates':estimates,'running':bool(self.worker and self.worker.is_alive())}))

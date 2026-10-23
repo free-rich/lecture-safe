@@ -53,3 +53,6 @@ frozen-audio-results.json
 
 # Local measured processing history
 timing.json
+
+# Per-installation hardware identity
+machine-id.json

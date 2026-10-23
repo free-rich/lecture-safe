@@ -41,6 +41,7 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
                 data=json.loads(self.rfile.read(length))
                 path=urlparse(self.path).path
                 if path=='/estimate':return self.send(engine.estimate_selection(**data))
+                if path=='/stop-tail':engine.stop_tail();return self.send({'ok':True})
                 if path=='/stop': engine.halt(); return self.send({'ok':True})
                 if path=='/start':
                     if busy.locked(): raise ValueError('분석/도구 확인 중입니다.')
@@ -50,12 +51,13 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
                 if path=='/enqueue':
                     if busy.locked(): raise ValueError('분석 중입니다.')
                     return self.send(engine.enqueue(**data))
-                if path in ('/scan','/capabilities','/check-nvidia'):
+                if path in ('/scan','/capabilities','/check-nvidia','/analyze-tail'):
                     if engine.snapshot()['running'] or not busy.acquire(blocking=False): raise ValueError('다른 작업이 진행 중입니다.')
                     def run():
                         try:
                             if path=='/scan': engine.scan(data['folder'])
-                            elif path=='/check-nvidia': engine.check_nvidia()
+                            elif path=='/analyze-tail':engine.analyze_tail(**data)
+                            elif path=='/check-nvidia': engine.check_nvidia(data.get('gpu_index'))
                             else: engine.message='빌드에 포함된 인코더 (장치 사용 가능 여부는 미리보기로 확인): '+', '.join(engine.capabilities())
                         except Exception as e: engine.message='실패: '+str(e)
                         finally: busy.release()
@@ -86,7 +88,7 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
     if browser: webbrowser.open(url)
     try: server.serve_forever(poll_interval=0.2)
     finally:
-        engine.halt()
+        engine.halt();engine.stop_tail()
         if verifier: verifier.engine.halt()
         if engine.worker: engine.worker.join(timeout=15)
         server.server_close()

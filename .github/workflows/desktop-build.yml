@@ -52,6 +52,40 @@ jobs:
             throw "Native GUI smoke test failed: $($process.ExitCode)"
           }
           Get-Content "$env:RUNNER_TEMP/lecture-safe-gui-smoke/gui-smoke-test.json"
+      - name: Build short-path Windows installer
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          $compiler = Get-ChildItem -Path "${env:ProgramFiles(x86)}/Inno Setup*/ISCC.exe","$env:ProgramFiles/Inno Setup*/ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $compiler) { throw 'Inno Setup compiler not found' }
+          & $compiler "/DSourceDir=$pwd/dist/Lecture Safe" "/DOutputDir=$pwd/dist/installer" packaging/windows.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' }
+      - name: Install and check complete extracted app
+        timeout-minutes: 4
+        shell: pwsh
+        env:
+          QTWEBENGINE_CHROMIUM_FLAGS: --disable-gpu
+        run: |
+          $target = "$env:RUNNER_TEMP/LS-installed"
+          $setup = Start-Process -FilePath 'dist/installer/LS-Setup.exe' -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$target","/LOG=$env:RUNNER_TEMP/LS-install.log" -PassThru -Wait
+          if ($setup.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP/LS-install.log"; throw 'Installer failed' }
+          $files = Get-ChildItem 'dist/Lecture Safe' -File -Recurse
+          foreach ($file in $files) {
+            $relative = [IO.Path]::GetRelativePath("$pwd/dist/Lecture Safe", $file.FullName)
+            $installed = Join-Path $target $relative
+            if (-not (Test-Path -LiteralPath $installed)) { throw "Missing installed file: $relative" }
+            if ((Get-FileHash -LiteralPath $file.FullName).Hash -ne (Get-FileHash -LiteralPath $installed).Hash) { throw "Installed file differs: $relative" }
+          }
+          $process = Start-Process -FilePath "$target/Lecture Safe.exe" -ArgumentList '--gui-smoke-test','--state',"$env:RUNNER_TEMP/lecture-safe-installed-gui" -PassThru
+          if (-not $process.WaitForExit(90000)) { $process.Kill(); throw 'Installed GUI timed out' }
+          if ($process.ExitCode -ne 0) { Get-Content "$env:TEMP/lecture-safe-startup-error.txt"; throw 'Installed GUI failed' }
+          Get-Content "$env:RUNNER_TEMP/lecture-safe-installed-gui/gui-smoke-test.json"
+          Write-Output "Verified $($files.Count) installed files; no missing files."
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LS-Windows-Installer
+          path: dist/installer/LS-Setup.exe
+          retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
           name: Lecture-Safe-Windows-x64

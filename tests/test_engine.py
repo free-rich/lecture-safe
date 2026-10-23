@@ -80,7 +80,7 @@ class Safety(unittest.TestCase):
         j=self.add(sample=[1,2]); self.run_jobs(); self.assertEqual(j['status'],'done',j)
         self.assertEqual(j['attempts'],1)
         self.assertGreaterEqual(j['elapsed_seconds'],j['encode_seconds']+j['validation_seconds']+j['compare_seconds'])
-        estimate=self.e.estimate_selection([str(self.a)],encoder='libx265')
+        estimate=self.e.estimate_selection([str(self.a)],encoder='libx265',output=self.out)
         self.assertTrue(estimate['known'])
         pending=self.add()
         self.assertTrue(pending['estimate_at_enqueue']['known'])
@@ -100,6 +100,38 @@ class Safety(unittest.TestCase):
         summary=self.e.snapshot()['timing_summary']
         self.assertAlmostEqual(summary['completed_seconds'],j['elapsed_seconds'])
         self.assertGreater(j['finished_at'],j['started_at'])
+    def test_trimmed_single_and_manual_approval(self):
+        cuts={str(self.a):{'start':.5,'end':2.5,'approved':False}}
+        with self.assertRaisesRegex(ValueError,'승인'):self.e.enqueue([str(self.a)],self.out,encoder='libx265',cuts=cuts)
+        cuts[str(self.a)]['approved']=True
+        j=self.e.enqueue([str(self.a)],self.out,encoder='libx265',cuts=cuts)
+        self.assertEqual(j['duration'],2);self.run_jobs()
+        self.assertEqual(j['status'],'done',j);self.assertAlmostEqual(j['result_duration'],2,delta=.2)
+        self.assertEqual(j['expected']['streams'][1]['codec_name'],'aac')
+    def test_trimmed_merge_keeps_only_approved_ranges(self):
+        cuts={str(p):{'start':.5,'end':2.5,'approved':True} for p in (self.a,self.b)}
+        with self.assertRaisesRegex(ValueError,'형식을 맞춰 병합'):self.e.enqueue([str(self.a),str(self.b)],self.out,encoder='libx265',approved=True,cuts=cuts)
+        j=self.e.enqueue([str(self.a),str(self.b)],self.out,encoder='libx265',approved=True,normalize=True,cuts=cuts)
+        self.assertEqual(j['duration'],4);self.run_jobs()
+        self.assertEqual(j['status'],'done',j);self.assertAlmostEqual(j['result_duration'],4,delta=.3)
+    def test_tail_analysis_does_not_change_recordings(self):
+        clip=self.area/'tail.mkv'
+        subprocess.run([FF,'-v','error','-f','lavfi','-i','testsrc2=s=320x180:r=24:d=4','-f','lavfi','-i','color=c=blue:s=320x180:r=24:d=10','-f','lavfi','-i','sine=sample_rate=48000:d=4','-f','lavfi','-i','anullsrc=r=48000:cl=mono:d=10','-filter_complex','[0:v][1:v]concat=n=2:v=1:a=0[v];[2:a][3:a]concat=n=2:v=0:a=1[a]','-map','[v]','-map','[a]','-c:v','libx264','-c:a','aac',str(clip)],check=True)
+        digest=hashlib.sha256(clip.read_bytes()).hexdigest()
+        row=self.e.probe(clip);self.e.catalog.append(row)
+        result=self.e.analyze_tail(str(clip),lookback=30,min_idle=2)
+        self.assertEqual(result['status'],'done',result);self.assertTrue(result['both'],result)
+        self.assertTrue(8.5<result['suggested_end']<10.5,result)
+        self.assertEqual(hashlib.sha256(clip.read_bytes()).hexdigest(),digest)
+        self.assertEqual(self.e.jobs,[])
+        moving=self.e.analyze_tail(str(self.a),lookback=5,min_idle=2)
+        self.assertIsNone(moving['suggested_end'],moving)
+    def test_selected_nvidia_gpu_reaches_ffmpeg(self):
+        j=self.e.enqueue([str(self.a)],self.out,encoder='hevc_nvenc',gpu_index=1)
+        cmd=self.e.command(j,self.out/'gpu.partial')
+        self.assertEqual(cmd[cmd.index('-gpu')+1],'1')
+        self.assertEqual(j['environment_id'],self.e.environment['id'])
+        with self.assertRaises(ValueError):self.e.enqueue([str(self.a)],self.out,encoder='hevc_nvenc',gpu_index=-2)
     def test_space_guard(self):
         with patch('engine.shutil.disk_usage',return_value=type('Space',(),{'free':1})()):
             with self.assertRaisesRegex(ValueError,'공간 부족'): self.add()

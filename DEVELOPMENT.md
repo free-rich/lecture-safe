@@ -96,3 +96,9 @@ NVIDIA check runs generated 720p frames through the bundled hevc_nvenc with a ti
 Windows CI pins Gyan FFmpeg 8.1.2 with a verified SHA-256 so Pascal/GTX 1050 legacy drivers are not excluded by FFmpeg 9.x builds requiring NVENC API 13.1. Do not upgrade this bundle without checking legacy GPU compatibility.
 
 Timing: timing.py indexes successful measured profiles (effective encoder quality, audio, source codec/resolution/fps, normalization) and keeps the last 8 matches. timing.json stores per-attempt processing clocks and calibration records independently of queue deletion. Elapsed processing uses monotonic time, checkpoints at FFmpeg progress at most every 5 seconds, and excludes offline/wait time. Legacy records and crash recovery are explicitly approximate. snapshot computes dynamic ETA and queue prefix waits without persisting UI-only values.
+
+Hardware profiles now include per-installation hardware/driver/FFmpeg identity, selected NVENC GPU and output filesystem device. Never infer the running GPU from prior user examples. Legacy measurements without environment identity are not used for new forecasts.
+
+Range edits require explicit per-source approval and preserve original metadata/fingerprints. Trimmed merges additionally require explicit normalization; segment durations use kept ranges. Tail analysis is a separate cancellable process and only proposes manual candidates; it cannot enqueue/cut/delete. Editing rejects unsupported subtitle/attachment configurations.
+
+Windows releases use an Inno Setup per-user short-path installer, no force-close of active apps. Keep relative bundled paths <=140 characters and install-root <=100; verify all installed file hashes plus the installed GUI in CI. Deliver a short-name EXE (or a ZIP with only that EXE), not a deeply nested portable tree to general users.

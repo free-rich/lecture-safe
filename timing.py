@@ -3,7 +3,7 @@ import json, math
 
 def profile(job):
     videos=sorted({(s.get('codec_name'),s.get('width'),s.get('height'),s.get('avg_frame_rate') or s.get('r_frame_rate')) for r in job['sources'] for s in r['streams'] if s['codec_type']=='video'})
-    return {'encoder':job['encoder'],'quality':job.get('crf',26) if job['encoder']=='libx265' else job.get('bitrate',2500),'audio_mode':job.get('audio_mode','preserve'),'normalized':bool(job.get('normalization')),'videos':json.loads(json.dumps(videos))}
+    return {'environment':job.get('execution_environment_id',job.get('environment_id')),'gpu':job.get('gpu_index') if job['encoder']=='hevc_nvenc' else None,'storage':job.get('storage_id'),'input_storage':sorted({r['source_device'] for r in job['sources'] if r.get('source_device') is not None}),'encoder':job['encoder'],'quality':job.get('crf',26) if job['encoder']=='libx265' else job.get('bitrate',2500),'audio_mode':job.get('audio_mode','preserve'),'normalized':bool(job.get('normalization')),'videos':json.loads(json.dumps(videos))}
 
 def history_index(history):
     groups={}
@@ -18,7 +18,7 @@ def estimate(job, history):
     key=profile(job)
     index=history if isinstance(history,dict) else history_index(history)
     refs=index.get(json.dumps(key,sort_keys=True),[])
-    if not refs:return {'known':False,'reason':'같은 인코더·화질·사운드·영상 형식의 미리보기 또는 완료 작업이 필요합니다.'}
+    if not refs:return {'known':False,'reason':'같은 PC·GPU·출력 디스크·인코더·화질·사운드·영상 형식의 미리보기 또는 완료 작업이 필요합니다.'}
     duration=sum(r['duration'] for r in refs)
     encode=job['duration']*sum(r['encode_seconds'] for r in refs)/duration
     validate=job['duration']*sum(r['validation_seconds'] for r in refs)/duration
