@@ -175,12 +175,14 @@ def guard_result(engine,job,part,log):
         preserve(engine,job,'혼합 병합 결과의 용량 증가 감지: 원본 스트림 유지로 전환')
         part.unlink();engine.run_process(engine.command(job,part),log,job['duration'])
     if job['smart']['action']=='encode' and part.stat().st_size>source_budget(job)*.9:
+        part.unlink()
         preserve(engine,job,'실제 결과의 절감률이 10% 미만: 결과를 채택하지 않고 원본 스트림 유지')
-        part.unlink();engine.run_process(engine.command(job,part),log,job['duration'])
+        engine.run_process(engine.command(job,part),log,job['duration'])
         if job['smart'].get('cache_key') and job['smart']['cache_key'] in engine.smart_cache:
             engine.smart_cache[job['smart']['cache_key']].update(action='copy',reason=job['smart']['reason'],projected_bytes=int(source_budget(job)))
             engine.save_smart_cache()
     if job['smart']['action']=='copy' and part.stat().st_size>max(source_budget(job)*1.02,source_budget(job)+1024**2):
+        part.unlink()
         raise ReviewRequired('스트림 복사 결과의 용량 증가가 허용 범위를 넘었습니다. 원본을 유지하고 결과 채택을 보류합니다.')
 
 

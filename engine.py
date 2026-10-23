@@ -416,7 +416,10 @@ class Engine:
 
     def estimate_bytes(self,j):
         # CRF has no fixed bitrate: reserve twice source bytes, never promise compression.
-        if j.get('strategy')=='copy':return int(smart.source_budget(j)*1.05)
+        if j.get('strategy','manual')!='manual':
+            if smart.can_copy(self,j) and (j['strategy']=='copy' or all(smart.compact(r) for r in j['sources'])):return int(smart.source_budget(j)*1.05)
+            scale=j['duration']/sum(kept_duration(r) for r in j['sources'])
+            return (2 if j.get('normalization') else 1)*max(64*1024**2,int(smart.source_budget(j)*scale*2))
         factor = 2 if j.get('normalization') else 1
         selected=codec_spec(j['encoder'])
         if selected['codec']=='prores':

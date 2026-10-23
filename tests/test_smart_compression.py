@@ -49,6 +49,21 @@ class SmartPolicy(unittest.TestCase):
             r=row();r['size']=100
             j={'strategy':'smart','sources':[r],'audio_mode':'preserve','duration':100,'smart':{'action':'encode'},'normalization':None}
             smart.guard_result(e,j,part,None);self.assertEqual(j['smart']['action'],'copy');e.run_process.assert_called_once()
+    def test_rejected_unpreservable_output_is_removed_not_published(self):
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as tmp:
+            part=Path(tmp)/'app-owned.partial';part.write_bytes(b'x'*200)
+            r=row();r['size']=100
+            j={'strategy':'smart','sources':[r],'audio_mode':'stereo','smart':{'action':'encode'}}
+            e=Mock()
+            with self.assertRaises(smart.ReviewRequired):smart.guard_result(e,j,part,None)
+            self.assertFalse(part.exists());e.run_process.assert_not_called()
+    def test_smart_space_reservation_does_not_assume_2500kbps(self):
+        e=type('E',(),{'signature':staticmethod(Engine.signature)})()
+        r=row();j=dict(encoder='hevc_videotoolbox',sources=[r],duration=100,strategy='smart',audio_mode='preserve',normalization=None)
+        self.assertEqual(Engine.estimate_bytes(e,j),int(r['size']*1.05))
+        r2=row(5000);j['sources']=[r2]
+        self.assertEqual(Engine.estimate_bytes(e,j),r2['size']*2)
     def test_dashboard_omits_bulk_sample_details_but_keeps_decision_metrics(self):
         info={'action':'encode','trials':[{'min_ssim':.99,'samples':[{'path':'source','start':1}]}]}
         visible=smart.public(info)
