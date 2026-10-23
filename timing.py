@@ -4,7 +4,10 @@ from codec_presets import spec as codec_spec
 
 def profile(job):
     videos=sorted({(s.get('codec_name'),s.get('width'),s.get('height'),s.get('avg_frame_rate') or s.get('r_frame_rate')) for r in job['sources'] for s in r['streams'] if s['codec_type']=='video'})
-    return {'environment':job.get('execution_environment_id',job.get('environment_id')),'gpu':job.get('gpu_index') if job['encoder'].endswith('_nvenc') else None,'storage':job.get('storage_id'),'input_storage':sorted({r['source_device'] for r in job['sources'] if r.get('source_device') is not None}),'encoder':job['encoder'],'quality':job.get('crf',26) if codec_spec(job['encoder'])['kind']=='crf' else job.get('bitrate',2500),'preset':job.get('preset',codec_spec(job['encoder'])['preset']),'prores_profile':job.get('prores_profile',2) if codec_spec(job['encoder'])['codec']=='prores' else None,'audio_mode':job.get('audio_mode','preserve'),'normalized':bool(job.get('normalization')),'videos':json.loads(json.dumps(videos))}
+    result={'environment':job.get('execution_environment_id',job.get('environment_id')),'gpu':job.get('gpu_index') if job['encoder'].endswith('_nvenc') else None,'storage':job.get('storage_id'),'input_storage':sorted({r['source_device'] for r in job['sources'] if r.get('source_device') is not None}),'encoder':job['encoder'],'quality':job.get('crf',26) if codec_spec(job['encoder'])['kind']=='crf' else job.get('bitrate',2500),'preset':job.get('preset',codec_spec(job['encoder'])['preset']),'prores_profile':job.get('prores_profile',2) if codec_spec(job['encoder'])['codec']=='prores' else None,'audio_mode':job.get('audio_mode','preserve'),'normalized':bool(job.get('normalization')),'videos':json.loads(json.dumps(videos))}
+
+    if job.get("strategy","manual")!="manual":result["smart"]={"strategy":job["strategy"],"tier":job.get("smart_quality"),"action":job.get("smart",{}).get("action"),"rate":job.get("smart_rate")}
+    return result
 
 def history_index(history):
     groups={}

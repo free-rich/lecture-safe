@@ -60,3 +60,6 @@ machine-id.json
 # Local automation definitions and authenticated discovery
 schedules.json
 connection.json
+
+smart-cache.json
+*.smart/
