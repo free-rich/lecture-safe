@@ -96,6 +96,7 @@ class SmartIntegration(unittest.TestCase):
     def test_compact_preserves_original_coded_packets(self):
         j=self.run_job(self.small);self.assertEqual(j['smart']['action'],'copy');self.assertEqual(j['result_codec'],'h264')
         self.assertEqual(self.packet_hashes(self.small),self.packet_hashes(j['output']))
+        self.assertFalse(self.e.snapshot()['estimates'],'Copy throughput must not become a legacy encoder estimate')
     def test_approved_compact_merge_preserves_packets_and_streams(self):
         import shutil
         second=self.area/'second.mkv';shutil.copyfile(self.small,second)

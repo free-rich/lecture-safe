@@ -666,7 +666,7 @@ class Engine:
             for j in self.jobs:
                 key=(j['encoder'],j['bitrate'],j['crf'],j.get('audio_mode','preserve'))
                 if j['status'] in ('pending','interrupted'):pending_totals[key]=pending_totals.get(key,0)+j['duration']
-                if j['status']=='done' and j.get('execution_environment_id',j.get('environment_id'))==self.environment['id'] and j.get('speed',0)>0 and j.get('duration',0)>0 and 'validation_seconds' in j:legacy_refs[key]=j
+                if j.get('strategy','manual')=='manual' and j['status']=='done' and j.get('execution_environment_id',j.get('environment_id'))==self.environment['id'] and j.get('speed',0)>0 and j.get('duration',0)>0 and 'validation_seconds' in j:legacy_refs[key]=j
             for key,j in legacy_refs.items():
                 pending=pending_totals.get(key,0)
                 estimates.append({'reference':j['id'],'encoder':j['encoder'],'speed':j['speed'],'validation_hours_per_media_hour':j['validation_seconds']/j['duration'],'remaining_encode_hours':pending/j['speed']/3600,'remaining_validation_hours':pending*j['validation_seconds']/j['duration']/3600,'note':'동일 설정 기준, 내용·해상도·발열·디스크에 따라 달라짐'})
