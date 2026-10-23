@@ -1,0 +1,48 @@
+"""Readable portable output names; identifiers remain internal to jobs/logs."""
+import re,string,unicodedata
+from pathlib import Path
+
+def stem_for(source,template='{name}',index=1,mode='압축'):
+    if not isinstance(template,str) or not template.strip():raise ValueError('저장 이름 규칙을 입력하세요. 기본값은 {name}입니다.')
+    if not isinstance(index,int) or not 1<=index<=1000000:raise ValueError('파일 순번 범위를 확인하세요.')
+    if len(template)>500:raise ValueError('저장 이름 규칙은 500자 이하로 입력하세요.')
+    values={'name':Path(source).stem,'n':str(index),'mode':mode}
+    try:
+        for _,field,spec,conversion in string.Formatter().parse(template):
+            if field is not None and (field not in values or spec or conversion):raise ValueError()
+        value=template.format(**values).strip()
+    except (ValueError,KeyError,IndexError):raise ValueError('이름 규칙에는 {name}, {n}, {mode}만 사용할 수 있습니다.') from None
+    if template.lower().endswith('.mkv'):value=value[:-4]
+    elif template.lower().endswith(('.mp4','.avi','.mov')):raise ValueError('결과는 MKV 형식입니다. 확장자 없이 이름을 입력하세요 (.mkv 자동 추가).')
+    if template=='{name}' and mode!='압축':value+='-'+mode
+    # Source names valid on Mac can contain characters forbidden on Windows.
+    value=re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f]','_',value).rstrip(' .')
+    if not value or value in ('.','..'):raise ValueError('사용할 수 없는 저장 이름입니다.')
+    if re.fullmatch(r'(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?',value,re.I):value='_'+value
+    return value
+
+def key(name):return unicodedata.normalize('NFC',name).casefold()
+
+def occupied_names(output,reserved):
+    output=Path(output)
+    occupied={key(p.name) for p in output.iterdir()} if output.exists() else set()
+    occupied.update(key(Path(p).name) for p in reserved if Path(p).parent==output)
+    return occupied
+
+def allocate(output,stem,reserved,occupied=None):
+    output=Path(output)
+    # Leave room for extension, collision numbers, and .partial/.segments sidecars.
+    budget=200
+    while len(stem.encode('utf-8'))>budget:stem=stem[:-1]
+    if __import__('os').name=='nt':
+        available=240-len(str(output).encode('utf-16-le'))//2-30
+        if available<8:raise ValueError('출력 폴더 경로가 너무 깁니다. 더 짧은 출력 경로를 선택하세요.')
+        while len(stem.encode('utf-16-le'))//2>available:stem=stem[:-1]
+    stem=stem.rstrip(' .')
+    if occupied is None:occupied=occupied_names(output,reserved)
+    for number in range(1,1000001):
+        name=stem+('' if number==1 else f' ({number})')+'.mkv'
+        if not any(key(name+suffix) in occupied for suffix in ('','.partial','.segments')):
+            occupied.add(key(name))
+            return output/name
+    raise ValueError('중복 이름이 너무 많습니다. 다른 저장 이름을 선택하세요.')

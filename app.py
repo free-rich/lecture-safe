@@ -40,6 +40,7 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
                 if not 0<length<5000000: raise ValueError('요청 크기 초과')
                 data=json.loads(self.rfile.read(length))
                 path=urlparse(self.path).path
+                if path=='/output-names':return self.send(engine.output_names(**data))
                 if path=='/estimate':return self.send(engine.estimate_selection(**data))
                 if path=='/stop-tail':engine.stop_tail();return self.send({'ok':True})
                 if path=='/stop': engine.halt(); return self.send({'ok':True})
