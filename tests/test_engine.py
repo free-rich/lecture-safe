@@ -81,7 +81,7 @@ class Safety(unittest.TestCase):
         self.assertEqual(hashlib.sha256(self.a.read_bytes()).hexdigest(),digest)
         other=Engine(self.area/'other-state',FF,FP)
         import json
-        self.assertIn(str(nested.resolve()),json.loads(self.e.output_db.read_text()))
+        self.assertIn(str(nested.resolve()),json.loads(self.e.output_db.read_text(encoding="utf-8")))
         shutil.copy2(self.e.output_db,other.output_db)
         other=Engine(self.area/'other-state',FF,FP)
         self.assertEqual(len(other.scan(self.source)),2)
