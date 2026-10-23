@@ -32,7 +32,8 @@ def trailing_interval(text,prefix,window):
 def analyze(ffmpeg,row,lookback,min_idle,log,stop,update,register):
     offset=max(0,row['duration']-lookback);window=row['duration']-offset
     modes=[('영상 정지','freeze',['-map','0:v:0','-vf',f'fps=1,scale=160:-2,freezedetect=n=-50dB:d={min_idle}','-an'])]
-    if any(s['codec_type']=='audio' for s in row['streams']):modes.append(('첫 오디오 무음','silence',['-map','0:a:0','-af',f'silencedetect=noise=-45dB:d={min_idle}','-vn']))
+    audio_count=sum(s['codec_type']=='audio' for s in row['streams'])
+    for i in range(audio_count):modes.append((f'오디오 {i+1} 무음','silence'+str(i),['-map',f'0:a:{i}','-af',f'silencedetect=noise=-45dB:d={min_idle}','-vn']))
     intervals={}
     for label,prefix,filters in modes:
         if stop.is_set():raise RuntimeError('끝부분 검사 중지됨')
@@ -53,10 +54,13 @@ def analyze(ffmpeg,row,lookback,min_idle,log,stop,update,register):
             finally:
                 if proc.poll() is None:proc.kill();proc.wait()
                 proc.stdout.close();register(None)
-        intervals[prefix]=trailing_interval(stage_log.read_text(encoding='utf-8'),prefix,window)
-    freeze,silence=intervals.get('freeze'),intervals.get('silence')
+        intervals[prefix]=trailing_interval(stage_log.read_text(encoding='utf-8'),'silence' if prefix.startswith('silence') else prefix,window)
+    freeze=intervals.get('freeze')
+    audio_starts=[intervals.get('silence'+str(i)) for i in range(audio_count)]
+    all_silent=bool(audio_starts) and all(v is not None for v in audio_starts)
+    silence=max(audio_starts) if all_silent else None
     starts=[s for s in (freeze,silence) if s is not None]
-    result={'window_start':offset,'window_end':row['duration'],'freeze_start':None if freeze is None else offset+freeze,'silence_start':None if silence is None else offset+silence,'suggested_end':None,'both':freeze is not None and silence is not None,'note':'무음/정지는 강의 종료의 증거가 아닙니다. 영상·소리를 확인한 뒤 유지 구간을 승인하세요. 무음은 첫 오디오 트랙 기준입니다.'}
+    result={'window_start':offset,'window_end':row['duration'],'freeze_start':None if freeze is None else offset+freeze,'silence_start':None if silence is None else offset+silence,'suggested_end':None,'both':freeze is not None and silence is not None,'all_audio_silent':all_silent,'note':'무음/정지는 강의 종료의 증거가 아닙니다. 영상·소리를 확인한 뒤 유지 구간을 승인하세요. 무음은 모든 오디오 트랙 기준입니다. 자동 적용도 강의 종료를 보장하지는 않습니다.'}
     if starts:
         end=min(row['duration'],offset+max(starts)+5)
         if row['duration']-end>=max(1,min_idle-5):result['suggested_end']=end
