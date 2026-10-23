@@ -241,8 +241,9 @@ class Engine:
         if proc:self.terminate(proc)
 
     def remember_output(self, out):
-        self.output_folders.add(str(out))
-        atomic_json(self.output_db,sorted(self.output_folders))
+        with self.lock:
+            self.output_folders.add(str(out))
+            atomic_json(self.output_db,sorted(self.output_folders))
 
     def validate_output(self, out, inp):
         if out==inp or inp.is_relative_to(out):raise ValueError('출력은 입력과 같은 폴더 또는 입력의 상위 폴더로 지정할 수 없습니다. 입력 안의 별도 변환 하위 폴더는 가능합니다.')
@@ -317,7 +318,7 @@ class Engine:
                 reserved.append(target);names.append(target.name)
             return {'names':names[:10],'count':len(names),'truncated':len(names)>10}
 
-    def enqueue(self, paths, output, encoder=None, bitrate=None, crf=None, approved=False, sample=None, normalize=False, audio_mode="preserve", cuts=None, gpu_index=None, name_template="{name}", name_index=1,preset=None,prores_profile=2):
+    def enqueue(self, paths, output, encoder=None, bitrate=None, crf=None, approved=False, sample=None, normalize=False, audio_mode="preserve", cuts=None, gpu_index=None, name_template="{name}", name_index=1,preset=None,prores_profile=2,schedule_origin=None):
         with self.lock:
             if audio_mode not in ('preserve','stereo','mono'): raise ValueError('사운드는 원본 유지, 스테레오 또는 모노를 선택하세요.')
             encoder = encoder or ('hevc_videotoolbox' if sys.platform=='darwin' else 'libx265')
@@ -389,6 +390,7 @@ class Engine:
             jid = uuid.uuid4().hex[:12]
             target=allocate(out,stem_for(resolved[0],name_template,name_index,'미리보기' if sample else '병합' if len(rows)>1 else '압축',selected['extension']),[Path(k['output']) for k in self.jobs],extension=selected['extension'])
             j = {'id':jid,'input_root':str(inp),'sources':rows,'output':str(target),'encoder':encoder,'audio_mode':audio_mode,'bitrate':bitrate,'crf':crf,'approved':approved,'normalization':normalization,'expected':expected,'sample':sample,'duration':duration,'status':'pending','created':time.time(),'environment_id':self.environment['id'],'gpu_index':self.gpu_index(gpu_index) if encoder.endswith('_nvenc') else None,'storage_id':storage_id(output)}
+            if schedule_origin is not None:j['schedule_origin']=json.loads(json.dumps(schedule_origin))
             j.update(opts);j['codec']=selected['codec'];j['container']=selected['container']
             j['name_template']=name_template;j['name_index']=name_index
             j['estimate_at_enqueue']=time_estimate(j,self.time_history)
@@ -534,18 +536,19 @@ class Engine:
         j['ssim']=float(found[-1]) if found else None
         j['projected_bytes']=int(part.stat().st_size/j['duration']*j['sources'][0]['duration'])
 
-    def start(self):
+    def start(self, job_ids=None):
         with self.lock:
             if self.worker and self.worker.is_alive(): raise ValueError('이미 실행 중입니다.')
-            self.stop.clear(); self.worker = threading.Thread(target=self._work,daemon=True); self.worker.start()
+            self.stop.clear(); self.worker = threading.Thread(target=self._work,args=(job_ids,),daemon=True); self.worker.start()
 
     def halt(self):
         self.stop.set()
         with self.lock: p = self.proc
         if p: self.terminate(p)
 
-    def _work(self):
+    def _work(self, job_ids=None):
         for j in self.jobs[:]:
+            if job_ids is not None and j["id"] not in job_ids: continue
             if self.stop.is_set(): break
             if j['status'] not in ('pending','interrupted'): continue
             part = Path(j['output']+'.partial'); log = self.root/(j['id']+'.log')

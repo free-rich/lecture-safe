@@ -26,6 +26,26 @@ class Safety(unittest.TestCase):
         return self.e.enqueue([str(self.a)],self.out,encoder='libx265',**kw)
     def run_jobs(self):
         self.e.start(); self.e.worker.join(90); self.assertFalse(self.e.worker.is_alive())
+    def test_scheduled_merge_starts_only_own_jobs_and_restores_catalog(self):
+        import threading
+        from scheduling import Scheduler
+        manual=self.add()
+        catalog=self.e.catalog;root=self.e.input_root
+        scheduler=Scheduler(self.e,threading.Lock())
+        saved=scheduler.create(files=[str(self.b),str(self.a)],output=str(self.out),options={'encoder':'libx265'},custom_merge=True,auto_start=True)
+        scheduler.action('run',saved['id']);scheduler.tick()
+        group=scheduler.find(saved['id'])['groups'][0]
+        self.assertEqual(group['status'],'review');self.assertEqual(len(self.e.jobs),1)
+        scheduler.action('approve',saved['id'],group=group['id'],paths=[str(self.b.resolve()),str(self.a.resolve())],merge=True,approved=True)
+        scheduler.tick();self.e.worker.join(90)
+        self.assertFalse(self.e.worker.is_alive())
+        self.assertEqual(manual['status'],'pending')
+        result=self.e.jobs[-1];self.assertEqual(result['status'],'done',result.get('error'))
+        self.assertTrue(result['verified']);self.assertAlmostEqual(result['duration'],8,delta=.2)
+        self.assertIs(self.e.catalog,catalog);self.assertEqual(self.e.input_root,root)
+        self.assertEqual(result['schedule_origin']['schedule_id'],saved['id'])
+        self.assertEqual([r['path'] for r in result['sources']],[str(self.b.resolve()),str(self.a.resolve())])
+
     def test_windows_rejects_mac_encoder(self):
         with patch('engine.sys.platform','win32'):
             with self.assertRaisesRegex(ValueError,'Mac 전용'):

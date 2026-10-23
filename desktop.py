@@ -24,6 +24,11 @@ class DesktopAPI:
         result=self.window.create_file_dialog(webview.FileDialog.FOLDER)
         return str(result[0]) if result else None
 
+    def choose_files(self):
+        import webview
+        result=self.window.create_file_dialog(webview.FileDialog.OPEN,allow_multiple=True,file_types=("영상 (*.mkv;*.mp4;*.mov;*.webm;*.flv;*.ts;*.m4v)",))
+        return list(result) if result else []
+
 def main():
     # Qt includes its browser engine. Do not load Windows CLR / Python.Runtime.dll.
     if sys.platform=='win32':
@@ -32,9 +37,17 @@ def main():
         app_mutex=ctypes.windll.kernel32.CreateMutexW(None,False,'Local\\LectureSafeDesktop')
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('io.lecturesafe.desktop')
     import webview
-    p=argparse.ArgumentParser();p.add_argument('--state');p.add_argument('--smoke-test',action='store_true');p.add_argument('--gui-smoke-test',action='store_true');a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('--state');p.add_argument('--background',action='store_true');p.add_argument('--smoke-test',action='store_true');p.add_argument('--gui-smoke-test',action='store_true');a=p.parse_args()
     state=Path(a.state) if a.state else data_directory()
-    guard=instance_guard(state)
+    try:guard=instance_guard(state)
+    except (OSError,BlockingIOError):
+        if a.smoke_test or a.gui_smoke_test:raise
+        import urllib.request,webbrowser
+        connection=json.loads((state/'connection.json').read_text(encoding='utf-8'))
+        # Verify the local instance is alive before opening its session.
+        with urllib.request.urlopen(connection['url'],timeout=3) as response:
+            if response.status!=200:raise RuntimeError('실행 중인 앱에 연결할 수 없습니다.')
+        webbrowser.open(connection['url']);return
     ff,fp=tool_path('ffmpeg'),tool_path('ffprobe')
     engine=Engine(state,ff,fp)
     ready=threading.Event();context={}
@@ -52,6 +65,11 @@ def main():
         with urllib.request.urlopen(request) as response:assert 'jobs' in json.load(response)
         info={'platform':sys.platform,'frozen':bool(getattr(sys,'frozen',False)),'ffmpeg':Path(ff).name,'ffprobe':Path(fp).name,'encoders':engine.capabilities(),'server_ok':True}
         (state/'smoke-test.json').write_text(json.dumps(info,indent=2));context['server'].shutdown();thread.join(20);return
+    if a.background:
+        try:
+            while thread.is_alive():thread.join(1)
+        except KeyboardInterrupt:context['server'].shutdown();thread.join(20)
+        return
     loaded=threading.Event()
     api=DesktopAPI()
     webview.settings['ALLOW_DOWNLOADS']=True
@@ -61,7 +79,10 @@ def main():
     def closing():
         active=bool(engine.worker and engine.worker.is_alive()) or any(c.get('status')=='checking' for c in engine.tail_checks.values())
         v=context.get('verifier');active=active or bool(v and v.thread and v.thread.is_alive())
-        if active:return window.create_confirmation_dialog('진행 중인 작업','앱을 닫으면 현재 변환/재검사가 중단됩니다. 다음 실행에서 처음부터 재개할 수 있습니다. 종료할까요?')
+        if not active:
+            try:active=bool(json.loads((state/'schedules.json').read_text(encoding='utf-8'))['schedules'])
+            except (OSError,ValueError,KeyError):pass
+        if active:return window.create_confirmation_dialog('진행 중인 작업','앱을 닫으면 변환/재검사와 폴더 감시·예약이 중단됩니다. 다음 실행에서 다시 확인합니다. 종료할까요?')
         return True
     window.events.closing+=closing
     def gui_check():
@@ -70,8 +91,8 @@ def main():
             if not loaded.wait(45):raise RuntimeError('GUI page did not load')
             deadline=time.monotonic()+15
             while True:
-                info=window.evaluate_js("({title:document.title,encoder:document.getElementById('encoder').value,bridge:!!(window.pywebview&&window.pywebview.api&&window.pywebview.api.choose_folder),dashboard:typeof enqueue==='function',editControls:!!(document.getElementById('cutPanel')&&document.getElementById('hardwareInfo')&&document.getElementById('nameTemplate')&&document.getElementById('proresProfile')&&document.getElementById('preset')&&document.getElementById('tailBatchStart')),timingControls:!!(document.getElementById('prequeueEstimate')&&document.getElementById('timingSummary')),nvidiaButton:!!document.getElementById('checkNvidia'),nvencOption:!!document.querySelector('option[value=hevc_nvenc]')})")
-                if info and info.get('bridge') and info.get('dashboard') and info.get('editControls') and info.get('timingControls') and info.get('nvidiaButton') and info.get('nvencOption') and (sys.platform!='win32' or info.get('encoder')=='libx265'):break
+                info=window.evaluate_js("({title:document.title,encoder:document.getElementById('encoder').value,bridge:!!(window.pywebview&&window.pywebview.api&&window.pywebview.api.choose_folder),dashboard:typeof enqueue==='function',scheduling:!!(document.getElementById('schedulePanel')&&document.getElementById('saveSchedule')&&window.pywebview?.api?.choose_files),editControls:!!(document.getElementById('cutPanel')&&document.getElementById('hardwareInfo')&&document.getElementById('nameTemplate')&&document.getElementById('proresProfile')&&document.getElementById('preset')&&document.getElementById('tailBatchStart')),timingControls:!!(document.getElementById('prequeueEstimate')&&document.getElementById('timingSummary')),nvidiaButton:!!document.getElementById('checkNvidia'),nvencOption:!!document.querySelector('option[value=hevc_nvenc]')})")
+                if info and info.get('bridge') and info.get('dashboard') and info.get('scheduling') and info.get('editControls') and info.get('timingControls') and info.get('nvidiaButton') and info.get('nvencOption') and (sys.platform!='win32' or info.get('encoder')=='libx265'):break
                 if time.monotonic()>deadline:raise RuntimeError('GUI bridge/dashboard did not initialize: '+repr(info))
                 time.sleep(.25)
             if sys.platform=='win32' and 'clr' in sys.modules:raise RuntimeError('Unexpected CLR dependency')
