@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 EXTENSIONS = {'.mkv', '.mp4', '.mov', '.webm', '.flv', '.ts', '.m4v'}
-OPTIONS = {'encoder', 'bitrate', 'crf', 'preset', 'prores_profile', 'audio_mode', 'gpu_index', 'name_template', 'cuts'}
+OPTIONS = {'encoder', 'bitrate', 'crf', 'preset', 'prores_profile', 'audio_mode', 'gpu_index', 'name_template', 'cuts', 'strategy', 'smart_quality'}
 
 
 def identity(path):

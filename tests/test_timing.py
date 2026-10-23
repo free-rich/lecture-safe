@@ -13,6 +13,14 @@ def reference(**kw):
     return dict(dict(job_id='previous',status='done',profile=profile(job()),duration=50,encode_seconds=10,validation_seconds=5,sample=[0,50],compare_seconds=4,elapsed_seconds=19),**kw)
 
 class Timing(unittest.TestCase):
+    def test_smart_sample_analysis_is_not_scaled_by_video_duration(self):
+        target=job(strategy='smart',smart_quality='text',smart={'action':'encode'},duration=300,analysis_seconds=3)
+        ref=reference(profile=profile(target),duration=30,encode_seconds=22,analysis_seconds=20,validation_seconds=1)
+        result=estimate(target,[ref]);self.assertEqual(result['total_seconds'],33)
+        self.assertEqual(result['encode_seconds'],23);self.assertEqual(result['analysis_seconds'],3)
+        self.assertEqual(estimate(dict(target,analysis_seconds=0),[ref])['total_seconds'],30)
+        old=dict(ref);old.pop('analysis_seconds');self.assertFalse(estimate(target,[old])['known'])
+        self.assertFalse(estimate(dict(target,smart={'action':'hybrid'}),[ref])['known'])
     def test_exact_profile_estimates_include_full_decode(self):
         result=estimate(job(),[reference()])
         self.assertTrue(result['known']);self.assertEqual(result['total_seconds'],30)

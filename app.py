@@ -43,9 +43,12 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
                 length=int(self.headers.get('Content-Length','0'))
                 if not 0<length<5000000: raise ValueError('요청 크기 초과')
                 data=json.loads(self.rfile.read(length))
+                if not isinstance(data,dict):raise ValueError('요청은 JSON 객체여야 합니다.')
                 path=urlparse(self.path).path
                 if path=='/browser':webbrowser.open(url);return self.send({'ok':True})
-                if path=='/schedules/save': return self.send(scheduler.create(**data))
+                if path=='/schedules/save':
+                    data['options']=dict(data.get('options') or {});data['options'].setdefault('strategy','smart');data['options'].setdefault('smart_quality','text')
+                    return self.send(scheduler.create(**data))
                 if path.startswith('/schedules/'):
                     return self.send(scheduler.action(path.rsplit('/',1)[-1], **data))
                 if path=='/output-names':return self.send(engine.output_names(**data))
@@ -62,6 +65,7 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
                 if path=='/retry': engine.retry(data['id']); return self.send({'ok':True})
                 if path=='/enqueue':
                     if not busy.acquire(blocking=False): raise ValueError('분석 중입니다.')
+                    data.setdefault('strategy','smart');data.setdefault('smart_quality','text')
                     try: result=engine.enqueue(**data)
                     finally: busy.release()
                     return self.send(result)

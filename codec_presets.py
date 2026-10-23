@@ -37,7 +37,10 @@ def video_options(job):
     encoder=job['encoder'];s=spec(encoder);p=job.get('prores_profile',2);preset=job.get('preset',s['preset'])
     pixel=('ayuv64le' if p>=4 else 'p210le') if s['codec']=='prores' and 'videotoolbox' in encoder else ('yuva444p10le' if p>=4 else 'yuv422p10le') if s['codec']=='prores' else 'nv12' if encoder.endswith('_qsv') else 'yuv420p'
     args=['-c:v',s['ffmpeg'] or encoder,'-pix_fmt',pixel]
-    if s['kind']=='prores':args+=['-profile:v',str(p)]
+    if job.get('smart_rate'):
+        from smart_compression import options
+        args+=options(job)
+    elif s['kind']=='prores':args+=['-profile:v',str(p)]
     elif s['kind']=='crf':
         args+=['-crf',str(job['crf'])]
         if encoder=='libx265':args+=['-preset',preset,'-x265-params','log-level=error:pools=4']

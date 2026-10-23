@@ -6,6 +6,7 @@ from environment import environment, storage_id
 from codec_presets import SPECS, spec as codec_spec, settings as codec_settings, video_options, profiles as codec_profiles
 from naming import stem_for, allocate, occupied_names
 from editing import apply_ranges, kept_duration, analyze as analyze_tail_media
+import smart_compression as smart
 from timing import profile as timing_profile, estimate as time_estimate, sum_estimates, history_index
 
 ENCODERS = tuple(SPECS)
@@ -44,6 +45,8 @@ class Engine:
         self.time_history=json.loads(self.timing_db.read_text(encoding='utf-8')) if self.timing_db.exists() else []
         self.output_db=self.root/'output-folders.json'
         self.output_folders=set(json.loads(self.output_db.read_text(encoding='utf-8'))) if self.output_db.exists() else set()
+        self.smart_db=self.root/'smart-cache.json'
+        self.smart_cache=json.loads(self.smart_db.read_text(encoding='utf-8')) if self.smart_db.exists() else {}
         self.db = self.root / 'queue.json'
         self.jobs = json.loads(self.db.read_text(encoding='utf-8')) if self.db.exists() else []
         recorded={r['job_id'] for r in self.time_history}
@@ -55,10 +58,13 @@ class Engine:
                 j['elapsed_seconds']=sum(j.get(k,0) for k in ('encode_seconds','validation_seconds','compare_seconds'))
                 if j['elapsed_seconds']:j['timing_approximate']=True
             if j['id'] not in recorded and j['elapsed_seconds']>0:
-                self.time_history.append(dict(job_id=j['id'],elapsed_seconds=j['elapsed_seconds'],status=j['status'],approximate=True,profile=timing_profile(j),duration=j['duration'],sample=j.get('sample'),**{k:j[k] for k in ('encode_seconds','validation_seconds','compare_seconds') if k in j}))
+                self.time_history.append(dict(job_id=j['id'],elapsed_seconds=j['elapsed_seconds'],status=j['status'],approximate=True,profile=timing_profile(j),duration=j['duration'],sample=j.get('sample'),**{k:j[k] for k in ('encode_seconds','analysis_seconds','validation_seconds','compare_seconds') if k in j}))
             if j['status'] in ('encoding', 'validating'):
                 j['status']='interrupted';j['timing_approximate']=True
         self.save()
+
+    def save_smart_cache(self):
+        atomic_json(self.smart_db,self.smart_cache)
 
     def save(self):
         with self.lock:
@@ -318,8 +324,11 @@ class Engine:
                 reserved.append(target);names.append(target.name)
             return {'names':names[:10],'count':len(names),'truncated':len(names)>10}
 
-    def enqueue(self, paths, output, encoder=None, bitrate=None, crf=None, approved=False, sample=None, normalize=False, audio_mode="preserve", cuts=None, gpu_index=None, name_template="{name}", name_index=1,preset=None,prores_profile=2,schedule_origin=None):
+    def enqueue(self, paths, output, encoder=None, bitrate=None, crf=None, approved=False, sample=None, normalize=False, audio_mode="preserve", cuts=None, gpu_index=None, name_template="{name}", name_index=1,preset=None,prores_profile=2,schedule_origin=None,strategy="manual",smart_quality="text"):
         with self.lock:
+            if strategy not in ('manual','smart','copy') or smart_quality not in smart.TIERS:raise ValueError('압축 방식/화질 기준을 확인하세요.')
+            if strategy!='manual' and encoder and encoder not in smart.SUPPORTED:raise ValueError('자동 모드는 HEVC 인코더를 선택하세요. 다른 코덱은 수동 모드를 사용하세요.')
+            if strategy=='copy' and (sample or cuts or audio_mode!='preserve'):raise ValueError('원본 스트림 유지는 전체 구간·원본 오디오에서만 지원합니다.')
             if audio_mode not in ('preserve','stereo','mono'): raise ValueError('사운드는 원본 유지, 스테레오 또는 모노를 선택하세요.')
             encoder = encoder or ('hevc_videotoolbox' if sys.platform=='darwin' else 'libx265')
             if 'videotoolbox' in encoder and sys.platform!='darwin':
@@ -391,6 +400,7 @@ class Engine:
             target=allocate(out,stem_for(resolved[0],name_template,name_index,'미리보기' if sample else '병합' if len(rows)>1 else '압축',selected['extension']),[Path(k['output']) for k in self.jobs],extension=selected['extension'])
             j = {'id':jid,'input_root':str(inp),'sources':rows,'output':str(target),'encoder':encoder,'audio_mode':audio_mode,'bitrate':bitrate,'crf':crf,'approved':approved,'normalization':normalization,'expected':expected,'sample':sample,'duration':duration,'status':'pending','created':time.time(),'environment_id':self.environment['id'],'gpu_index':self.gpu_index(gpu_index) if encoder.endswith('_nvenc') else None,'storage_id':storage_id(output)}
             if schedule_origin is not None:j['schedule_origin']=json.loads(json.dumps(schedule_origin))
+            j.update(strategy=strategy,smart_quality=smart_quality)
             j.update(opts);j['codec']=selected['codec'];j['container']=selected['container']
             j['name_template']=name_template;j['name_index']=name_index
             j['estimate_at_enqueue']=time_estimate(j,self.time_history)
@@ -406,6 +416,10 @@ class Engine:
 
     def estimate_bytes(self,j):
         # CRF has no fixed bitrate: reserve twice source bytes, never promise compression.
+        if j.get('strategy','manual')!='manual':
+            if smart.can_copy(self,j) and (j['strategy']=='copy' or all(smart.compact(r) for r in j['sources'])):return int(smart.source_budget(j)*1.05)
+            scale=j['duration']/sum(kept_duration(r) for r in j['sources'])
+            return (2 if j.get('normalization') else 1)*max(64*1024**2,int(smart.source_budget(j)*scale*2))
         factor = 2 if j.get('normalization') else 1
         selected=codec_spec(j['encoder'])
         if selected['codec']=='prores':
@@ -442,8 +456,11 @@ class Engine:
         cmd += self.input_args(j)
         if j['sample']: cmd += ['-t',str(j['sample'][1])]
         elif cut:cmd += ['-t',str(kept_duration(cut))]
-        cmd += ['-map','0','-map_metadata','0','-map_chapters','0','-c','copy',*video_options(j)]
-        if j['sample'] or cut: cmd += ['-c:a','aac','-b:a','192k']
+        if j.get('smart',{}).get('action')=='copy':
+            return cmd+['-map','0','-map_metadata','0','-map_chapters','0','-c','copy','-progress','pipe:1','-nostats','-f','matroska',str(part)]
+        cmd += ['-map','0:v:0' if j.get('smart_trial') else '0','-map_metadata','0','-map_chapters','-1' if j.get('smart_trial') else '0','-c','copy',*video_options(j)]
+        if j.get('smart_rate') and j.get('sample') and not j.get('_normalize_part'):cmd+=['-vf','setpts=PTS-STARTPTS','-fps_mode','passthrough']
+        if (j['sample'] and not j.get('smart_trial')) or cut: cmd += ['-c:a','aac','-b:a','192k']
         if j.get('audio_mode') in ('mono','stereo'):
             cmd += ['-c:a','aac','-b:a','96k' if j['audio_mode']=='mono' else '192k','-ar','48000','-ac','1' if j['audio_mode']=='mono' else '2']
         if j.get('_normalize_part'):
@@ -455,6 +472,7 @@ class Engine:
         return cmd+['-progress','pipe:1','-nostats','-f',container,str(part)]
 
     def normalized_merge(self,j,part,log):
+        j['_normalized_segments']=True
         directory=Path(j['output']+'.segments');directory.mkdir(exist_ok=True)
         normalized=[]
         for i,source in enumerate(j['sources']):
@@ -517,7 +535,7 @@ class Engine:
         for a,b in zip(src['streams'],info['streams']):
             if a['codec_type']!=b['codec_type']: raise ValueError('스트림 순서/유형 검증 실패')
             if a['codec_type']=='video':
-                if b['codec_name']!=codec_spec(j['encoder'])['codec'] or (a['width'],a['height'])!=(b['width'],b['height']): raise ValueError('선택 코덱/해상도 검증 실패')
+                if b['codec_name']!=(a['codec_name'] if j.get('smart',{}).get('action') in ('copy','hybrid') else codec_spec(j['encoder'])['codec']) or (a['width'],a['height'])!=(b['width'],b['height']): raise ValueError('선택 코덱/해상도 검증 실패')
             elif a['codec_type']=='audio' and (a.get('channels'),a.get('sample_rate')) != (b.get('channels'),b.get('sample_rate')): raise ValueError('오디오 채널/샘플레이트 검증 실패')
             elif ('aac' if j['sample'] and a['codec_type']=='audio' and codec_spec(j['encoder'])['codec']!='prores' else a['codec_name'])!=b['codec_name']: raise ValueError('보존 스트림 코덱 검증 실패')
         decoded = self.run_process([self.ffmpeg,'-hide_banner','-nostdin','-v','error','-xerror','-err_detect','explode','-i',str(path),'-map','0:v','-map','0:a?','-progress','pipe:1','-nostats','-f','null','-'],log,j['duration'])
@@ -560,7 +578,7 @@ class Engine:
                 entry={'job_id':j['id'],'started_at':j['started_at'],'status':'encoding','elapsed_seconds':0}
                 self.time_history.append(entry)
                 self._clock={'job':j,'entry':entry,'start':time.monotonic(),'base':j.get('elapsed_seconds',0),'phase':'encoding','phase_start':time.monotonic()}
-                for key in ('encode_seconds','validation_seconds','compare_seconds'):j.pop(key,None)
+                for key in ('encode_seconds','analysis_seconds','validation_seconds','compare_seconds'):j.pop(key,None)
             try:
                 for r in j['sources']:
                     if fingerprint(r['path']) != {k:r[k] for k in ('size','mtime_ns')}: raise ValueError('분석 이후 원본이 변경되었습니다. 다시 분석하세요.')
@@ -570,8 +588,14 @@ class Engine:
                 j.pop('error',None)
                 j['status']='encoding'; self._phase('encoding'); self.progress={'id':j['id'],'percent':0}; self.save()
                 started = time.monotonic()
-                if j.get('normalization'): self.normalized_merge(j,part,log)
+                analysis_started=time.monotonic()
+                try:smart.prepare(self,j,log)
+                finally:j['analysis_seconds']=time.monotonic()-analysis_started
+                self.save()
+                if j.get('smart',{}).get('action')=='hybrid':smart.execute_hybrid(self,j,part,log)
+                elif j.get('normalization'): self.normalized_merge(j,part,log)
                 else: self.run_process(self.command(j,part),log,j['duration'])
+                smart.guard_result(self,j,part,log)
                 j['encode_seconds'] = time.monotonic()-started
                 j['status']='validating'; self._phase('validating'); self.save()
                 started = time.monotonic(); result = self.validate(j,part,log)
@@ -586,14 +610,14 @@ class Engine:
                     if fingerprint(r['path']) != {k:r[k] for k in ('size','mtime_ns')}: raise ValueError('처리 중 원본 변경 감지')
                 # link is exclusive and atomic; no overwriting a file that appeared meanwhile.
                 os.link(part,j['output']); part.unlink()
-                if j.get('normalization'):
+                if j.get('normalization') or j.get('_normalized_segments'):
                     for i in range(len(j['sources'])):
                         clip=Path(j['output']+'.segments')/(str(i)+'.'+codec_spec(j['encoder'])['extension'])
                         if clip.exists(): clip.unlink()
                     Path(j['output']+'.segments').rmdir()
-                j.update(status='done',result_bytes=result['size'],result_duration=result['duration'],speed=j['duration']/j['encode_seconds'],verified='duration+streams+full_decode')
+                j.update(result_codec=next(s['codec_name'] for s in result['streams'] if s['codec_type']=='video'),status='done',result_bytes=result['size'],result_duration=result['duration'],speed=j['duration']/j['encode_seconds'],verified='duration+streams+full_decode')
             except Exception as e:
-                j['status']='interrupted' if self.stop.is_set() or isinstance(e,Stopped) else 'failed'
+                j['status']='interrupted' if self.stop.is_set() or isinstance(e,Stopped) else 'needs_review' if isinstance(e,smart.ReviewRequired) else 'failed'
                 j['error']=str(e)
                 with log.open('a',encoding='utf-8') as f: f.write('\n'+repr(e)+'\n')
             finally:
@@ -601,7 +625,7 @@ class Engine:
                     self._update_clock()
                     j['finished_at']=time.time()
                     entry.update(status=j['status'],finished_at=j['finished_at'])
-                    if j['status']=='done':entry.update(profile=timing_profile(j),duration=j['duration'],sample=j.get('sample'),**{k:j[k] for k in ('encode_seconds','validation_seconds','compare_seconds') if k in j})
+                    if j['status']=='done':entry.update(profile=timing_profile(j),duration=j['duration'],sample=j.get('sample'),**{k:j[k] for k in ('encode_seconds','analysis_seconds','validation_seconds','compare_seconds') if k in j})
                     self._clock=None
                     self.save(); self.report()
         self.progress={}
@@ -631,7 +655,7 @@ class Engine:
     def report(self):
         with self.lock:
             path = self.root/'results.csv'; tmp=self.root/'results.csv.tmp'
-            keys = ['id','status','output','encoder','audio_mode','duration','estimated_total_seconds','estimated_at_start_seconds','started_at','finished_at','attempts','elapsed_seconds','encode_seconds','validation_seconds','compare_seconds','speed','result_bytes','result_duration','verified','error']
+            keys = ['id','status','output','encoder','audio_mode','duration','estimated_total_seconds','estimated_at_start_seconds','started_at','finished_at','attempts','elapsed_seconds','encode_seconds','analysis_seconds','validation_seconds','compare_seconds','speed','result_bytes','result_duration','verified','strategy','smart_quality','result_codec','error']
             with tmp.open('w',newline='',encoding='utf-8-sig') as f:
                 w=csv.DictWriter(f,fieldnames=keys,extrasaction='ignore'); w.writeheader()
                 for j in self.jobs: w.writerow(j)
@@ -645,12 +669,12 @@ class Engine:
             for j in self.jobs:
                 key=(j['encoder'],j['bitrate'],j['crf'],j.get('audio_mode','preserve'))
                 if j['status'] in ('pending','interrupted'):pending_totals[key]=pending_totals.get(key,0)+j['duration']
-                if j['status']=='done' and j.get('execution_environment_id',j.get('environment_id'))==self.environment['id'] and j.get('speed',0)>0 and j.get('duration',0)>0 and 'validation_seconds' in j:legacy_refs[key]=j
+                if j.get('strategy','manual')=='manual' and j['status']=='done' and j.get('execution_environment_id',j.get('environment_id'))==self.environment['id'] and j.get('speed',0)>0 and j.get('duration',0)>0 and 'validation_seconds' in j:legacy_refs[key]=j
             for key,j in legacy_refs.items():
                 pending=pending_totals.get(key,0)
                 estimates.append({'reference':j['id'],'encoder':j['encoder'],'speed':j['speed'],'validation_hours_per_media_hour':j['validation_seconds']/j['duration'],'remaining_encode_hours':pending/j['speed']/3600,'remaining_validation_hours':pending*j['validation_seconds']/j['duration']/3600,'note':'동일 설정 기준, 내용·해상도·발열·디스크에 따라 달라짐'})
             index=history_index(self.time_history)
-            jobs=json.loads(json.dumps(self.jobs))
+            jobs=json.loads(json.dumps([{**j,'smart':smart.public(j['smart'])} if j.get('smart') else j for j in self.jobs]))
             wait=0;wait_known=True
             for j in jobs:
                 t=j['timing']=self.job_timing(j,index)
