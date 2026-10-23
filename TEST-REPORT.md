@@ -30,3 +30,11 @@ macOS Apple Silicon package: Python and FFmpeg/ffprobe embedded with pywebview; 
 Windows CI exposed locale-dependent decoding of FFprobe output and persisted JSON with Korean paths; both now use explicit UTF-8. Windows build status and downloadable artifacts are recorded in the associated GitHub Actions run. Physical UHD 630/GTX 1050 and interactive Windows GUI remain unverified on the user's laptop.
 
 Windows CI run 39700927672 completed successfully: all 33 Python tests passed on Windows x64/Python 3.12, the executable was packaged, and the frozen backend/bundled-tools smoke test reported platform=win32, frozen=true and server_ok=true. The distributable artifact was produced. This does not replace an interactive UI or physical GPU test on the user's Windows laptop.
+
+## 2026-10-23 — Windows CLR 제거 및 아이콘
+
+- Windows GUI를 WinForms/Python.NET에서 번들 PySide6/Qt WebEngine으로 변경. Python.Runtime.dll 및 clr/pythonnet 모듈 제외를 빌드 단계에서 확인.
+- GitHub Windows 빌드 39878756790 (f4cf751): 테스트 34개, 실행 파일 패키징, 번들 FFmpeg/ffprobe 및 백엔드 검사 통과.
+- Frozen native GUI smoke check passed: 실제 창과 페이지 로딩, JavaScript 대시보드, 폴더 선택 API 등록, Windows 기본 libx265 및 clr 미로드 확인. CI에서 화면 엔진 가속은 --disable-gpu 사용. 사용자 PC의 하드웨어 인코딩은 별도 확인 필요.
+- Mac arm64: 새 ICNS 포함, 압축 해제 후 codesign 검증 및 실제 Cocoa 창/JS 브리지 검사 통과.
+- 원본 영상, 진행 중 작업 및 기존 상태 폴더에 변경 없음.

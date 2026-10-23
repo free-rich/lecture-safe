@@ -16,7 +16,7 @@ OBS 강의 녹화 파일을 분석하고, 개별 압축하거나 수동 승인�
 
 ## 독립 데스크톱 앱
 
-Mac은 `Lecture Safe.app`, Windows는 배포 폴더의 `Lecture Safe.exe`를 실행합니다. Python과 FFmpeg/ffprobe가 포함되어 별도 설치가 필요 없습니다. 브라우저 대신 자체 창을 사용합니다. Windows는 Microsoft WebView2 런타임이 필요하며 보통 Windows 10/11에 설치되어 있습니다.
+Mac은 `Lecture Safe.app`, Windows는 배포 폴더의 `Lecture Safe.exe`를 실행합니다. Python과 FFmpeg/ffprobe가 포함되어 별도 설치가 필요 없습니다. 브라우저 대신 자체 창을 사용합니다. 새 Windows 배포본은 Qt WebEngine도 포함하며 Python.NET, .NET 또는 WebView2의 별도 설치나 명령 실행이 필요 없습니다.
 
 배포본 빌드·실행과 지원 범위는 [DESKTOP.md](DESKTOP.md)를 참고하세요. 개발용 브라우저 실행 방식도 아래에 유지합니다.
 
