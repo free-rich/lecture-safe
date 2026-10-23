@@ -79,7 +79,7 @@ class Engine:
             plans=[dict(sources=g,duration=sum(kept_duration(r) for r in g),encoder=encoder or ('hevc_videotoolbox' if sys.platform=='darwin' else 'libx265'),bitrate=int(bitrate),crf=int(crf),audio_mode=audio_mode,normalization=bool(merge and normalize),sample=None,environment_id=self.environment['id'],gpu_index=self.gpu_index(gpu_index) if encoder=='hevc_nvenc' else None,storage_id=storage_id(output)) for g in groups]
             index=history_index(self.time_history)
             estimates=[time_estimate(j,index) for j in plans]
-            return dict(sum_estimates(estimates),estimates=estimates,duration=sum(r['duration'] for r in sources))
+            return dict(sum_estimates(estimates),estimates=estimates,duration=sum(kept_duration(r) for r in sources))
 
     def job_timing(self,j,index=None):
         plan=dict(j,execution_environment_id=self.environment['id']) if j['status']!='done' else j

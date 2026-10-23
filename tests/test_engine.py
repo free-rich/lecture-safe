@@ -104,6 +104,7 @@ class Safety(unittest.TestCase):
         cuts={str(self.a):{'start':.5,'end':2.5,'approved':False}}
         with self.assertRaisesRegex(ValueError,'승인'):self.e.enqueue([str(self.a)],self.out,encoder='libx265',cuts=cuts)
         cuts[str(self.a)]['approved']=True
+        self.assertEqual(self.e.estimate_selection([str(self.a)],encoder='libx265',cuts=cuts,output=self.out)['duration'],2)
         j=self.e.enqueue([str(self.a)],self.out,encoder='libx265',cuts=cuts)
         self.assertEqual(j['duration'],2);self.run_jobs()
         self.assertEqual(j['status'],'done',j);self.assertAlmostEqual(j['result_duration'],2,delta=.2)
