@@ -14,6 +14,12 @@ class Names(unittest.TestCase):
         self.assertEqual(stem_for('bad:name?.mkv'),'bad_name_')
         for template in ('{unknown}','{name.__class__}','{n:9999999}','{name!r}','', 'foo.mp4'):
             with self.assertRaises(ValueError):stem_for('a.mkv',template)
+    def test_literal_braces_and_parentheses(self):
+        self.assertEqual(stem_for('원본.mkv','({name})_{{완료}}'),'('+'원본'+')_{완료}')
+        self.assertEqual(stem_for('원본.mkv','[강의] ({n})_{name}',3),'[강의] (3)_원본')
+        self.assertEqual(stem_for('원본.mkv','{{{name}}}'),'{원본}')
+        for template in ('{','{name','완료}','{강의}'):
+            with self.assertRaisesRegex(ValueError,'두 번'):stem_for('원본.mkv',template)
     def test_collision_reservations_sidecars_and_unicode(self):
         with tempfile.TemporaryDirectory() as tmp:
             out=Path(tmp).resolve();(out/'강의.mkv').write_bytes(b'keep')

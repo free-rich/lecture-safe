@@ -95,6 +95,9 @@ def main():
                 if info and info.get('bridge') and info.get('dashboard') and info.get('scheduling') and info.get('automationGroups') and info.get('folderPicker') and info.get('smartCompression') and info.get('editControls') and info.get('timingControls') and info.get('nvidiaButton') and info.get('nvencOption') and (sys.platform!='win32' or info.get('encoder')=='libx265'):break
                 if time.monotonic()>deadline:raise RuntimeError('GUI bridge/dashboard did not initialize: '+repr(info))
                 time.sleep(.25)
+            # Exercise the template buttons in the packaged renderer without touching a queue.
+            info['name_input_buttons']=window.evaluate_js("""(()=>{const input=document.getElementById('nameTemplate'),saved=input.value;try{input.value='강의';input.setSelectionRange(0,2);document.querySelectorAll('#nameInsertions button')[3].click();if(input.value!=='(강의)')return false;resetNameTemplate();insertNamePart('{n}');return input.value==='{name}{n}'}finally{input.value=saved;requestNames()}})()""")
+            if not info['name_input_buttons']:raise RuntimeError('Name template insertion buttons failed')
             if sys.platform=='win32' and 'clr' in sys.modules:raise RuntimeError('Unexpected CLR dependency')
             info.update(platform=sys.platform,frozen=bool(getattr(sys,'frozen',False)),renderer='qt' if sys.platform=='win32' else 'cocoa',clr_loaded='clr' in sys.modules)
             (state/'gui-smoke-test.json').write_text(json.dumps(info,indent=2),encoding='utf-8')
