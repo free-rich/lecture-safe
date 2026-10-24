@@ -17,6 +17,34 @@ def tool_path(name):
     if not found:raise RuntimeError('필수 도구가 없습니다: '+name)
     return found
 
+class CloseController:
+    """Never wait for a dialog, disk or backend from the native closing callback."""
+    def __init__(self, active, confirm, cleanup, destroy, notice=lambda:None, error=lambda e:None):
+        self.active,self.confirm,self.cleanup,self.destroy,self.notice,self.error=active,confirm,cleanup,destroy,notice,error
+        self.lock=threading.Lock();self.pending=False;self.approved=False;self.worker=None
+
+    def request(self):
+        with self.lock:
+            if self.approved:return True
+            if self.pending:return False
+            self.pending=True
+            self.worker=threading.Thread(target=self._close,daemon=True,name='desktop-close')
+            self.worker.start()
+        return False
+
+    def _close(self):
+        try:
+            if self.active() and not self.confirm():return
+            self.notice()
+            self.cleanup()
+            with self.lock:self.approved=True
+            self.destroy()
+        except Exception as exc:
+            with self.lock:self.approved=False
+            self.error(exc)
+        finally:
+            with self.lock:self.pending=False
+
 class DesktopAPI:
     def __init__(self):self.window=None
     def choose_folder(self):
@@ -76,15 +104,31 @@ def main():
     window=webview.create_window('Lecture Safe',context['url'],js_api=api,width=1180,height=880,min_size=(850,600),text_select=True,background_color='#101723')
     api.window=window
     window.events.loaded+=loaded.set
-    def closing():
-        active=bool(engine.worker and engine.worker.is_alive()) or any(c.get('status')=='checking' for c in engine.tail_checks.values())
+    def has_active_work():
+        active=bool(engine.worker and engine.worker.is_alive()) or any(c.get('status')=='checking' for c in list(engine.tail_checks.values()))
         v=context.get('verifier');active=active or bool(v and v.thread and v.thread.is_alive())
         if not active:
             try:active=bool(json.loads((state/'schedules.json').read_text(encoding='utf-8'))['schedules'])
             except (OSError,ValueError,KeyError):pass
-        if active:return window.create_confirmation_dialog('진행 중인 작업','앱을 닫으면 변환/재검사와 폴더 감시·예약이 중단됩니다. 다음 실행에서 다시 확인합니다. 종료할까요?')
-        return True
-    window.events.closing+=closing
+        return active
+    def cleanup():
+        context['server'].shutdown()
+        # Wait outside the UI thread so FFmpeg stop and queue persistence can finish.
+        thread.join()
+    def confirm_close():
+        if a.gui_smoke_test:
+            # Closing callback has returned; the native UI must still service JS.
+            context['close_ui_responsive']=window.evaluate_js('document.title.length>0') is True
+            if not context['close_ui_responsive']:raise RuntimeError('UI blocked during close confirmation')
+            return True
+        return window.create_confirmation_dialog('진행 중인 작업','앱을 닫으면 변환/재검사와 폴더 감시·예약이 중단됩니다. 다음 실행에서 다시 확인합니다. 종료할까요?')
+    def close_error(error):
+        (state/'shutdown-error.txt').write_text(str(error),encoding='utf-8')
+        try:window.set_title('Lecture Safe — 종료 실패 · 다시 시도하세요 (shutdown-error.txt 확인)')
+        except Exception:pass
+    closer=CloseController(lambda:True if a.gui_smoke_test else has_active_work(),confirm_close,cleanup,window.destroy,
+        lambda:window.set_title('Lecture Safe — 작업 정리 후 종료 중…'),close_error)
+    window.events.closing+=closer.request
     def gui_check():
         try:
             import time
@@ -107,6 +151,12 @@ def main():
     try:
         webview.start(func=gui_check if a.gui_smoke_test else None,gui='qt' if sys.platform=='win32' else None,private_mode=True,icon=str(icon))
         if 'gui_error' in context:raise context['gui_error']
+        if a.gui_smoke_test:
+            info=json.loads((state/'gui-smoke-test.json').read_text(encoding='utf-8'))
+            info['close_ui_responsive']=context.get('close_ui_responsive',False)
+            info['backend_stopped_on_close']=not thread.is_alive()
+            (state/'gui-smoke-test.json').write_text(json.dumps(info,indent=2),encoding='utf-8')
+            if not all(info[k] for k in ('close_ui_responsive','backend_stopped_on_close')):raise RuntimeError('Graceful close failed')
     finally:context['server'].shutdown();thread.join(20)
 
 if __name__=='__main__':
