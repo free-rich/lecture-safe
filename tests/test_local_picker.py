@@ -41,7 +41,7 @@ class LocalPickerTests(unittest.TestCase):
         self.assertEqual(browse()['path'],str(Path.home()))
     def test_browser_buttons_are_present_without_bridge_event(self):
         # Contract: all supported local entry points must exist in a plain browser.
-        html=Path(__file__).resolve().parents[1].joinpath('dashboard.html').read_text()
+        html=Path(__file__).resolve().parents[1].joinpath('dashboard.html').read_text(encoding='utf-8')
         self.assertNotIn('class="desktopOnly" hidden',html);self.assertIn('/file-picker.js?token=',html)
         self.assertIn('chooseLocalFolder',html);self.assertIn('chooseLocalFiles',html)
 
