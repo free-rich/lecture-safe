@@ -9,7 +9,7 @@ import shutil
 from fractions import Fraction
 from pathlib import Path
 
-VERSION = 2
+VERSION = 3
 TIERS = {'text': {'ssim': .985, 'edge': .96}, 'balanced': {'ssim': .975, 'edge': .94}}
 SUPPORTED = ('hevc_videotoolbox', 'hevc_nvenc', 'hevc_qsv', 'libx265')
 
@@ -114,13 +114,14 @@ def prepare(engine, job, log):
     if job.get('normalization') and any(Fraction(next(s for s in r['streams'] if s['codec_type']=='video').get('avg_frame_rate') or next(s for s in r['streams'] if s['codec_type']=='video')['r_frame_rate'])!=Fraction(job['normalization']['fps']) for r in job['sources']):raise ReviewRequired('프레임률을 바꾸는 병합은 자동 화질 검사 범위를 벗어납니다. 수동 설정을 검토하세요.')
     if not job.get('sample'):
         c=job['smart']['classification']
-        if c=='compact':preserve(engine,job,'이미 작은 파일: 재인코딩 없이 원본 품질·비트레이트 유지');return
+        if c=='compact' and can_copy(engine,job):preserve(engine,job,'이미 작은 파일: 재인코딩 없이 원본 품질·비트레이트 유지');return
         if c=='mixed':
             if can_copy(engine,job) and all(next(s for s in r['streams'] if s['codec_type']=='video')['codec_name']=='h264' for r in job['sources']):
                 job['normalization']=None;job['expected']=None
                 job['smart'].update(action='hybrid',reason='호환되는 H.264 혼합 병합: 작은 파일은 원본 스트림 유지, 큰 파일만 같은 H.264 계열로 자동 압축')
                 return
-            raise ReviewRequired('작은 파일과 큰 파일이 섞인 병합입니다. 호환되는 H.264 구성 외에는 작은 파일을 재압축하지 않도록 자동 처리를 보류합니다. 큰 파일만 개별 자동 압축 후 병합 설정을 검토하세요.')
+            # Explicit normalization/edits allow measured whole-group calibration.
+            if not job.get('normalization'):raise ReviewRequired('작은 파일과 큰 파일이 섞인 병합입니다. 형식을 맞춰 병합을 승인하거나 개별 처리하세요.')
     cache=engine.smart_cache;key=cache_key(engine,job)
     if key in cache:
         result=copy.deepcopy(cache[key]);job['smart'].update(result,cached=True)

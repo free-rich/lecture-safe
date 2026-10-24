@@ -25,6 +25,19 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
             if not self.authorized(): return self.send({'error':'접근 거부'},403)
             path=urlparse(self.path).path
             if path=='/': return self.send(Path(__file__).with_name('dashboard.html').read_bytes().replace(b'__TOKEN__',token.encode()),mime='text/html; charset=utf-8')
+            if path=='/manual':
+                import re
+                document=Path(__file__).with_name('manual.html').read_text(encoding='utf-8')
+                document=re.sub(r'(src|href)="manual-images/([^"]+)"',lambda m:m[1]+'="/manual-images/'+m[2]+'?token='+token+'"',document)
+                return self.send(document.encode(),mime='text/html; charset=utf-8')
+            if path.startswith('/manual-images/'):
+                import re
+                name=path.rsplit('/',1)[-1]
+                if not re.fullmatch(r'[0-9a-z-]+\.png',name):return self.send({},404)
+                p=Path(__file__).with_name('manual-images')/name
+                if p.is_file():return self.send(p.read_bytes(),mime='image/png')
+                return self.send({},404)
+            if path=='/automation-ui.js':return self.send(Path(__file__).with_name('automation-ui.js').read_bytes(),mime='application/javascript; charset=utf-8')
             if path=='/state':
                 snapshot=engine.snapshot();snapshot['scheduling']=scheduler.snapshot();return self.send(snapshot)
             if path=='/schedules': return self.send(scheduler.snapshot())

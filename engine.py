@@ -571,6 +571,8 @@ class Engine:
             if j['status'] not in ('pending','interrupted'): continue
             part = Path(j['output']+'.partial'); log = self.root/(j['id']+'.log')
             with self.lock:
+                if j['status'] not in ('pending','interrupted'):continue
+                j['status']='encoding'
                 j['execution_environment_id']=self.environment['id']
                 j['estimate_at_start']=time_estimate(j,self.time_history)
                 if j['estimate_at_start']['known']:j['estimated_at_start_seconds']=j['estimate_at_start']['total_seconds']
