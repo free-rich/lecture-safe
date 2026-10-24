@@ -87,6 +87,18 @@ class SmartIntegration(unittest.TestCase):
     def run_job(self,path,**kw):
         j=self.e.enqueue([str(path)],str(self.out),encoder='libx265',strategy='smart',**kw)
         self.e.start();self.e.worker.join(120);self.assertFalse(self.e.worker.is_alive());self.assertEqual(j['status'],'done',j.get('error'));return j
+    def test_compact_approved_trimmed_merge_is_automatically_calibrated(self):
+        folder=self.area/'original';folder.mkdir();a=folder/'part1.mkv';b=folder/'part2.mkv'
+        subprocess.run([FF,'-v','error','-f','lavfi','-i','color=c=white:size=320x180:rate=24','-f','lavfi','-i','sine=frequency=440:sample_rate=44100','-t','12','-c:v','libx264','-c:a','aac','-b:a','192k','-ac','1',str(a)],check=True)
+        __import__('shutil').copyfile(a,b);self.e.scan(folder)
+        before={p:p.read_bytes() for p in (a,b)}
+        self.assertTrue(all(smart.compact(r) for r in self.e.catalog))
+        j=self.e.enqueue([str(a),str(b)],str(self.out),encoder='libx265',strategy='smart',approved=True,normalize=True,audio_mode='mono',cuts={str(a):{'start':1,'end':10,'approved':True},str(b):{'start':0,'end':9,'approved':True}})
+        self.e.start();self.e.worker.join(120);self.assertFalse(self.e.worker.is_alive());self.assertEqual(j['status'],'done',j.get('error'))
+        self.assertEqual(j['smart']['action'],'encode');self.assertAlmostEqual(j['result_duration'],18,delta=1);self.assertEqual(j['result_codec'],'hevc')
+        self.assertEqual(j['verified'],'duration+streams+full_decode');self.assertLess(j['result_bytes'],smart.source_budget(j)*.9)
+        self.assertTrue(all(p.read_bytes()==data for p,data in before.items()))
+
     def packet_hashes(self,path):
         d=json.loads(subprocess.check_output([FP,'-v','error','-select_streams','v','-show_packets','-show_data_hash','sha256','-of','json',str(path)]))
         return [p['data_hash'] for p in d['packets']]
