@@ -11,7 +11,7 @@ def stem_for(source,template='{name}',index=1,mode='압축',extension='mkv'):
         for _,field,spec,conversion in string.Formatter().parse(template):
             if field is not None and (field not in values or spec or conversion):raise ValueError()
         value=template.format(**values).strip()
-    except (ValueError,KeyError,IndexError):raise ValueError('이름 규칙에는 {name}, {n}, {mode}만 사용할 수 있습니다.') from None
+    except (ValueError,KeyError,IndexError):raise ValueError('이름 규칙을 확인하세요. 변수는 {name}, {n}, {mode}입니다. 중괄호 문자는 {{제목}}처럼 두 번 쓰세요. 괄호를 닫거나 간편 입력 버튼을 사용하세요.') from None
     if template.lower().endswith(('.mkv','.mov')):value=value[:-4]
     elif template.lower().endswith(('.mp4','.avi')):raise ValueError('확장자 없이 이름을 입력하세요. 선택 코덱에 맞춰 .mkv 또는 .mov를 자동 추가합니다.')
     if template=='{name}' and mode!='압축':value+='-'+mode

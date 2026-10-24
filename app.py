@@ -37,6 +37,7 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
                 p=Path(__file__).with_name('manual-images')/name
                 if p.is_file():return self.send(p.read_bytes(),mime='image/png')
                 return self.send({},404)
+            if path=='/file-picker.js':return self.send(Path(__file__).with_name('file-picker.js').read_bytes(),mime='application/javascript; charset=utf-8')
             if path=='/automation-ui.js':return self.send(Path(__file__).with_name('automation-ui.js').read_bytes(),mime='application/javascript; charset=utf-8')
             if path=='/state':
                 snapshot=engine.snapshot();snapshot['scheduling']=scheduler.snapshot();return self.send(snapshot)
@@ -58,6 +59,12 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
                 data=json.loads(self.rfile.read(length))
                 if not isinstance(data,dict):raise ValueError('요청은 JSON 객체여야 합니다.')
                 path=urlparse(self.path).path
+                if path=='/browse':
+                    from local_picker import browse
+                    return self.send(browse(**data))
+                if path=='/create-folder':
+                    from local_picker import create_folder
+                    return self.send(create_folder(**data))
                 if path=='/browser':webbrowser.open(url);return self.send({'ok':True})
                 if path=='/schedules/save':
                     data['options']=dict(data.get('options') or {});data['options'].setdefault('strategy','smart');data['options'].setdefault('smart_quality','text')
