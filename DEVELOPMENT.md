@@ -147,3 +147,8 @@ Edits affect future plans only; deletion preserves jobs/media. Explicit pending 
 Automatic smart compression now calibrates compact trimmed/audio-converted/normalized groups rather than unconditionally rejecting them. Exact copy/hybrid remains preferred when eligible; existing pixel-format/fps/quality/savings checks and actual-size guard remain in force. No promise that arbitrary low-bitrate edits can safely become smaller.
 
 `manual.html` and `manual-images/` are bundled and served by authenticated /manual and strict PNG routes. The guide's screenshots use synthetic recordings only and contain no session URLs/tokens. They are documentation assets explicitly requested by the user, not production screenshots. Keep the illustrated manual and real controls synchronized.
+
+
+## Browser-compatible local picker (v0.6.1)
+
+`local_picker.py` lists only immediate directory entries and optional supported media names; `file-picker.js` provides a modal with local roots/drives, parent/path navigation, search/pagination, multiple-file selection, cancellation and explicit non-overwriting child-folder creation. POST /browse and /create-folder retain token/Host/Origin checks. No media bytes are uploaded or returned. These metadata operations do not acquire/stop the encoding worker. Folder buttons must remain visible without a pywebviewready event; prefer native dialogs when the bridge is available and fall back after bridge failure. Native smoke tests assert picker methods plus visible input/output buttons.
