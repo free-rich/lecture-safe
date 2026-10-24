@@ -146,7 +146,7 @@ def main():
             info.update(platform=sys.platform,frozen=bool(getattr(sys,'frozen',False)),renderer='qt' if sys.platform=='win32' else 'cocoa',clr_loaded='clr' in sys.modules)
             (state/'gui-smoke-test.json').write_text(json.dumps(info,indent=2),encoding='utf-8')
         except Exception as error:context['gui_error']=error
-        finally:window.destroy()
+        finally:closer.request()
     icon=Path(__file__).resolve().parent/'assets'/'lecture-safe.png'
     try:
         webview.start(func=gui_check if a.gui_smoke_test else None,gui='qt' if sys.platform=='win32' else None,private_mode=True,icon=str(icon))
