@@ -96,3 +96,16 @@ Windows CI run 39700927672 completed successfully: all 33 Python tests passed on
 - Mac M4 실제 인코더 10종과 ProRes 3개 구현 × 6개 프로파일 포함 총 25개 합성 영상 변환 모두 duration+streams+full_decode 및 원본 SHA 불변 통과. VT ProRes 프로파일의 실제 결과 Proxy/LT/Standard/HQ/4444/XQ, 422 10-bit 및 4444 12-bit 표시 확인.
 - 실제 UI에서 H.264 비트레이트 6000, AOM AV1 CRF32/cpu-used6, ProRes HQ 프로파일/PCM/MOV 자동 전환과 실제 MOV 변환·전체 디코딩 확인. Mac 최종 독립앱 빌드/서명/네이티브 GUI 및 새 컨트롤 확인. Windows 최종 CI 39941497705 기록 참조.
 - 기존 원본·대기열·진행 중 작업을 변경하거나 재시작하지 않음. 개인 영상은 사용하지 않았음.
+
+
+## Windows v0.6.5 regression validation
+
+- Synthetic fixtures and separate temporary state only; no recording-library scans or production queue changes.
+- Python 3.12: 150 tests passed (148.415 seconds). The installed Python 3.14 environment also passed the original 149-test run, followed by all three scratch tests and 19 smart-compression tests after the final assertions were added.
+- Node: verification selection 8 passed; name-input controls 8 passed.
+- Actual Win32 directory handle without FILE_SHARE_DELETE reproduced cleanup denial. Verified synthetic normalized merge remains done with a cleanup warning. Failure/stop cleanup, transient retry, primary-error preservation and legacy-folder ownership are covered.
+- Qt source renderer: warning visible, HTML escaped, completed state and result button retained. Final frozen app (Python 3.14, Qt) passed backend and native GUI smoke, including responsive close and stopped backend; no CLR loaded.
+- Initial frozen builds exposed foreign Poppler ICU DLL pickup from PATH; clean dependency discovery fixed Qt import. A separate attempt using the tool runtime's embedded Python 3.12 exposed OpenSSL initialization failure; this runtime was not used for the delivered app.
+- No GPU performance measurements, long-duration recording runs or forced-power-loss cleanup claims.
+
+- 최종 Windows 설치본 v0.6.5: 격리 설치한 4,102개 파일의 SHA-256이 패키지와 모두 일치했습니다. 설치된 백엔드·Qt 자체 창·정상 종료 검사 통과. 설치된 EXE의 별도 임시 상태에서 합성 영상 2개 형식 통일 병합·전체 디코딩·원본 SHA-256 유지·임시 폴더 제거를 확인했습니다. 운영 앱은 종료/교체하지 않았습니다.

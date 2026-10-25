@@ -160,3 +160,13 @@ Name template quick insertion buttons use selectionStart/selectionEnd and setRan
 Desktop closing handlers must return immediately. CloseController performs activity checks, confirmation and backend shutdown on its worker, then permits the final destroy event. Never invoke a blocking native confirmation API or server shutdown from events.closing. Native smoke checks service evaluate_js from the confirmation worker and require backend completion on close; unit tests cover cancel/retry, coalescing and cleanup errors.
 
 Completed.capture persists successful non-preview full-decode job source fingerprints and output fingerprints to completed-sources.json separately from queue lifetime; scan opt-in exclusion checks both filesystem fingerprints before skipping ffprobe. Missing/changed source/result stays visible. Catalog removal only prunes current rows and whole candidate groups; never modify jobs, media or group library. Dashboard reconciliation clears removed selections/cuts and merge approval.
+
+
+## Windows scratch cleanup (v0.6.5)
+
+`scratch.workspace` owns a unique mkdtemp directory beneath the registered output directory per attempt. Calibration, normalized merge and hybrid merge use finally-based cleanup on success, review, failure and stop. Directory removal retries transient OSError four times; persistent failure becomes an optional cleanup_warnings job field shown in the dashboard and log. It must not replace encoding/validation errors or turn a verified publication into a failed job. Never adopt or recursively delete a legacy folder based solely on a name. Existing queues, outputs and scratch folders are unchanged. Crash recovery of abandoned scratch is not automatic.
+
+Regression coverage includes synthetic normalized merge with cleanup denied, failure/stop cleanup, transient retry, legacy-folder preservation, and an actual Win32 CreateFile directory handle without FILE_SHARE_DELETE. Run all Python tests with FFmpeg/ffprobe and inspect the frozen dashboard with GUI smoke. Installation verification uses a separate temporary installation/state, never the active production installation.
+
+
+Windows packaging limits the PyInstaller subprocess PATH to the selected Python interpreter/base and Windows directories. Qt hooks supply binding-specific DLL directories. A globally available Poppler/Conda ICU can otherwise be bundled in place of Windows ICU and cause QtCore DLL procedure lookup failures in frozen apps while source execution works. Do not copy unrelated ICU DLLs into the distribution. `/DSmokeInstall` builds an isolated installer without uninstall registration or shortcuts, for testing without changing an existing installation. Ship the ordinary installer, never the smoke installer.
