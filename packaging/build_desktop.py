@@ -27,11 +27,19 @@ if sys.platform=='darwin':
     with tempfile.TemporaryDirectory(prefix='lecture-safe-signing-') as staging:
         bundle=Path(staging)/'Lecture Safe.app'
         subprocess.run(['ditto','--noextattr','--norsrc',str(a.destination/'Lecture Safe.app'),str(bundle)],check=True)
+        # Cloud-synced workspaces may materialize AppleDouble sidecars. They are
+        # not application resources and can invalidate nested framework seals.
+        for sidecar in bundle.rglob('._*'):
+            if sidecar.is_file() and sidecar.read_bytes()[:4]==b'\x00\x05\x16\x07':sidecar.unlink()
         subprocess.run(['xattr','-cr',str(bundle)],check=True)
         subprocess.run(['codesign','--force','--deep','--sign','-',str(bundle)],check=True)
         subprocess.run(['codesign','--verify','--deep','--strict',str(bundle)],check=True)
         archive=a.destination/('Lecture-Safe-macOS-'+platform.machine()+'.zip')
-        subprocess.run(['ditto','-c','-k','--keepParent',str(bundle),str(archive)],check=True)
+        subprocess.run(['ditto','-c','-k','--keepParent','--norsrc','--noextattr',str(bundle),str(archive)],check=True)
+        # Validate the delivered archive, not just the pre-archive bundle.
+        unpacked=Path(staging)/'unpacked';unpacked.mkdir()
+        subprocess.run(['ditto','-x','-k',str(archive),str(unpacked)],check=True)
+        subprocess.run(['codesign','--verify','--deep','--strict',str(unpacked/'Lecture Safe.app')],check=True)
 if sys.platform=='win32':
     paths=[len(str(p.relative_to(a.destination/'Lecture Safe'))) for p in (a.destination/'Lecture Safe').rglob('*') if p.is_file()]
     assert max(paths)<=140, 'Packaged paths exceed safe short-install limit'

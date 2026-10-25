@@ -194,3 +194,5 @@ GitHub Actions `Desktop builds`는 `workflow_dispatch`를 지원합니다. **새
 배포: https://github.com/free-rich/lecture-safe/releases/tag/v0.7.0-queue-preview
 
 Windows에서 새 오류를 수정한 뒤 재현 절차·검사 결과·남은 한계를 갱신하고 커밋·푸시하세요. 상태/로그/개인 경로/토큰/영상은 커밋하지 않습니다.
+
+Mac 배포 추가 확인: 동기화 폴더의 Finder 메타데이터/AppleDouble 보조 파일이 ZIP에서 앱 서명을 깨뜨리는 경우를 확인했습니다. packaging/build_desktop.py에서 staging의 AppleDouble 파일만 정리하고 --norsrc/--noextattr로 압축한 뒤, ZIP을 새 임시 경로에 실제 압축 해제해 codesign --verify --deep --strict까지 검사합니다. 이번 최종 ZIP은 이 압축 해제 후 검사도 통과했습니다. 자동 승인 검토에서 거절된 Windows 워크플로 쓰기 권한은 변경하지 않았습니다.
