@@ -129,3 +129,14 @@ class Dispatcher(unittest.TestCase):
         self.wait(lambda:a['status']=='encoding');self.e.halt();self.assertTrue(stopping.wait(2))
         with self.assertRaises(ValueError):self.e.start(automatic=True)
         self.e.configure_queue(automatic=True);finish.set();self.wait(lambda:b['status']=='encoding')
+
+    def test_retry_wakes_an_idle_automatic_queue(self):
+        a=self.e.add('a');original=self.e._work;attempts=[]
+        def work(ids):
+            attempts.append(ids[0])
+            if len(attempts)==1:raise RuntimeError('transient failure')
+            original(ids)
+        self.e._work=work;self.e.configure_queue(automatic=True)
+        self.wait(lambda:a['status']=='failed');self.e.worker.join(3)
+        Engine.retry(self.e,'a');self.wait(lambda:a['status']=='encoding')
+        self.assertEqual(len(attempts),2)

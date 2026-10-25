@@ -668,6 +668,7 @@ class Engine(QueueRuntime):
             j = next(j for j in self.jobs if j['id']==jid)
             if j['status'] not in ('failed','interrupted'): raise ValueError('실패/중단 작업만 재시도 가능')
             j['status']='pending'; self.save()
+            if self.queue_automatic:self._ensure_dispatch()
 
     def remove(self, jid=None, pending_only=False):
         """Forget queue entries only; never unlink media, partials, frames or logs."""
