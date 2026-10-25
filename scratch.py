@@ -2,14 +2,30 @@
 from contextlib import contextmanager
 from pathlib import Path
 import shutil
+import os
+import stat
 import tempfile
 import time
+
+
+def remove_readonly(function, path, exc_info):
+    """Windows can mark newly created scratch directories read-only."""
+    error=exc_info[1]
+    item=Path(path)
+    if os.name!='nt' or not isinstance(error,PermissionError) or item.is_symlink():
+        raise error
+    attributes=item.stat(follow_symlinks=False).st_file_attributes
+    if attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT or not attributes & stat.FILE_ATTRIBUTE_READONLY:
+        raise error
+    # Only called by rmtree for this attempt-owned tree; retain ACLs and other flags.
+    os.chmod(item,stat.S_IWRITE)
+    function(path)
 
 
 def cleanup(directory, job, log):
     for attempt in range(4):
         try:
-            shutil.rmtree(directory)
+            shutil.rmtree(directory,onerror=remove_readonly)
             return
         except FileNotFoundError:
             return

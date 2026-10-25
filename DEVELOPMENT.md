@@ -170,3 +170,8 @@ Regression coverage includes synthetic normalized merge with cleanup denied, fai
 
 
 Windows packaging limits the PyInstaller subprocess PATH to the selected Python interpreter/base and Windows directories. Qt hooks supply binding-specific DLL directories. A globally available Poppler/Conda ICU can otherwise be bundled in place of Windows ICU and cause QtCore DLL procedure lookup failures in frozen apps while source execution works. Do not copy unrelated ICU DLLs into the distribution. `/DSmokeInstall` builds an isolated installer without uninstall registration or shortcuts, for testing without changing an existing installation. Ship the ordinary installer, never the smoke installer.
+
+
+### Windows 읽기 전용 임시 폴더 (v0.6.6)
+
+Windows에서 앱이 생성한 임시 폴더에도 읽기 전용 속성이 붙으면 빈 폴더의 삭제가 WinError 5로 실패할 수 있습니다. v0.6.6은 해당 실행이 소유한 임시 트리를 정리할 때 PermissionError와 읽기 전용 속성을 확인하고, 그 속성만 해제한 뒤 삭제를 다시 시도합니다. 심볼릭 링크·재분석 지점은 따라가지 않으며 원본·최종 결과·기존 폴더를 정리 대상으로 채택하지 않습니다. 실제 잠금/권한 문제의 재시도와 정리 경고는 유지합니다. 합성 읽기 전용 파일·디렉터리 삭제 검사와 기존 잠금·실패·중단·정상 병합 회귀 검사를 수행합니다. 실행 중인 앱은 새 빌드 적용을 위해 중단하지 않습니다.

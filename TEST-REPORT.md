@@ -109,3 +109,11 @@ Windows CI run 39700927672 completed successfully: all 33 Python tests passed on
 - No GPU performance measurements, long-duration recording runs or forced-power-loss cleanup claims.
 
 - 최종 Windows 설치본 v0.6.5: 격리 설치한 4,102개 파일의 SHA-256이 패키지와 모두 일치했습니다. 설치된 백엔드·Qt 자체 창·정상 종료 검사 통과. 설치된 EXE의 별도 임시 상태에서 합성 영상 2개 형식 통일 병합·전체 디코딩·원본 SHA-256 유지·임시 폴더 제거를 확인했습니다. 운영 앱은 종료/교체하지 않았습니다.
+
+
+### Windows 읽기 전용 임시 폴더 (v0.6.6)
+
+Windows에서 앱이 생성한 임시 폴더에도 읽기 전용 속성이 붙으면 빈 폴더의 삭제가 WinError 5로 실패할 수 있습니다. v0.6.6은 해당 실행이 소유한 임시 트리를 정리할 때 PermissionError와 읽기 전용 속성을 확인하고, 그 속성만 해제한 뒤 삭제를 다시 시도합니다. 심볼릭 링크·재분석 지점은 따라가지 않으며 원본·최종 결과·기존 폴더를 정리 대상으로 채택하지 않습니다. 실제 잠금/권한 문제의 재시도와 정리 경고는 유지합니다. 합성 읽기 전용 파일·디렉터리 삭제 검사와 기존 잠금·실패·중단·정상 병합 회귀 검사를 수행합니다. 실행 중인 앱은 새 빌드 적용을 위해 중단하지 않습니다.
+
+
+v0.6.6 targeted validation: four scratch tests passed (read-only tree, actual Win32 directory lock, transient retry/ownership, original-error preservation). Three synthetic engine regressions passed (verified merge with cleanup denied, failure/stop cleanup, mixed-FPS/audio normalized merge). Separate frozen backend and Qt native GUI smoke passed, including responsive close and stopped backend. No active user encoder/verifier was stopped to deploy this change; the new installer is kept separate for installation after active work finishes.

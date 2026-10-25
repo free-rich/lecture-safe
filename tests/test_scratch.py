@@ -11,7 +11,7 @@ class ScratchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as base:
             root=Path(base);legacy=root/'.smart-test';legacy.mkdir();(legacy/'keep').write_text('keep')
             job={'id':'test','output':str(root/'final.mkv')};real=shutil.rmtree;calls=[]
-            def transient(path):
+            def transient(path,**kwargs):
                 calls.append(path)
                 if len(calls)==1:raise PermissionError('transient Windows lock')
                 real(path)
@@ -29,6 +29,19 @@ class ScratchTests(unittest.TestCase):
                     with workspace(job,Path(base)/'test.log'):
                         raise RuntimeError('primary failure')
             self.assertEqual(len(job['cleanup_warnings']),1)
+
+    @unittest.skipUnless(os.name=='nt','Windows read-only directory attribute')
+    def test_readonly_scratch_tree_is_removed(self):
+        import stat
+        with tempfile.TemporaryDirectory() as base:
+            job={'id':'readonly','output':str(Path(base)/'final.mkv')}
+            with workspace(job,Path(base)/'test.log') as directory:
+                clip=directory/'sample.mkv';clip.write_bytes(b'synthetic')
+                os.chmod(clip,stat.S_IREAD)
+                os.chmod(directory,stat.S_IREAD)
+                self.assertTrue(directory.stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY)
+            self.assertFalse(directory.exists())
+            self.assertNotIn('cleanup_warnings',job)
 
     @unittest.skipUnless(os.name=='nt','Windows directory sharing semantics')
     def test_actual_windows_directory_lock(self):
