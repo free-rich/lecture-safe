@@ -109,6 +109,32 @@ class SmartIntegration(unittest.TestCase):
         j=self.run_job(self.small);self.assertEqual(j['smart']['action'],'copy');self.assertEqual(j['result_codec'],'h264')
         self.assertEqual(self.packet_hashes(self.small),self.packet_hashes(j['output']))
         self.assertFalse(self.e.snapshot()['estimates'],'Copy throughput must not become a legacy encoder estimate')
+    def test_compact_trailing_cut_preserves_packets_and_decodes(self):
+        before=self.small.read_bytes()
+        j=self.e.enqueue([str(self.small)],str(self.out),encoder='libx265',strategy='smart',cuts={str(self.small):{'start':0,'end':2,'approved':True}})
+        self.e.start();self.e.worker.join(60)
+        self.assertEqual(j['status'],'done',j.get('error'));self.assertEqual(j['smart']['action'],'copy')
+        packets=self.packet_hashes(j['output'])
+        self.assertEqual(packets,self.packet_hashes(self.small)[:len(packets)])
+        self.assertAlmostEqual(j['result_duration'],2,delta=.3)
+        self.assertEqual(j['verified'],'duration+streams+full_decode');self.assertEqual(before,self.small.read_bytes())
+    def test_compact_trailing_cut_merge_preserves_order_and_frames(self):
+        import shutil
+        second=self.area/'second-prefix.mkv';shutil.copyfile(self.small,second)
+        self.e.catalog.append(self.e.probe(second));before=self.small.read_bytes()
+        j=self.e.enqueue([str(self.small),str(second)],str(self.out),encoder='libx265',strategy='smart',approved=True,cuts={str(self.small):{'start':0,'end':2,'approved':True},str(second):{'start':0,'end':3,'approved':True}})
+        self.e.start();self.e.worker.join(60)
+        self.assertEqual(j['status'],'done',j.get('error'));self.assertEqual(j['smart']['action'],'copy')
+        self.assertAlmostEqual(j['result_duration'],5,delta=.5)
+        expected=[]
+        for length in (2,3):
+            prefix=self.area/f'expected-prefix-{length}.mkv'
+            subprocess.run([FF,'-v','error','-ss','0','-i',str(self.small),'-t',str(length),'-map','0','-c','copy',str(prefix)],check=True)
+            expected.extend(self.frame_hashes(prefix))
+        # Concat may rewrite compressed headers; every decoded retained frame must match.
+        self.assertEqual(self.frame_hashes(j['output']),expected)
+        self.assertEqual(j['verified'],'duration+streams+full_decode');self.assertEqual(before,self.small.read_bytes())
+        self.assertFalse(Path(j['output']+'.copy-segments').exists())
     def test_approved_compact_merge_preserves_packets_and_streams(self):
         import shutil
         second=self.area/'second.mkv';shutil.copyfile(self.small,second)

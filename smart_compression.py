@@ -9,7 +9,7 @@ import shutil
 from fractions import Fraction
 from pathlib import Path
 
-VERSION = 3
+VERSION = 4
 TIERS = {'text': {'ssim': .985, 'edge': .96}, 'balanced': {'ssim': .975, 'edge': .94}}
 SUPPORTED = ('hevc_videotoolbox', 'hevc_nvenc', 'hevc_qsv', 'libx265')
 
@@ -57,7 +57,12 @@ def options(job):
 
 
 def can_copy(engine, job):
-    return (not job.get('sample') and job.get('audio_mode','preserve')=='preserve' and not any('trim_start' in r for r in job['sources']) and all(engine.signature(r)==engine.signature(job['sources'][0]) for r in job['sources']))
+    rows=job['sources']
+    # Only a prefix can be copied safely without seeking to a non-keyframe.
+    # Full decoding and duration validation still gate final publication.
+    edits=any('trim_start' in r for r in rows)
+    prefixes=all(r.get('trim_start',0)==0 and compact(r) for r in rows)
+    return (not job.get('sample') and job.get('audio_mode','preserve')=='preserve' and (not edits or prefixes) and all(engine.signature(r)==engine.signature(rows[0]) for r in rows))
 
 
 def preserve(engine, job, reason):
@@ -186,7 +191,8 @@ def guard_result(engine,job,part,log):
             with engine.lock:
                 engine.smart_cache[job['smart']['cache_key']].update(action='copy',reason=job['smart']['reason'],projected_bytes=int(source_budget(job)))
                 engine.save_smart_cache()
-    if job['smart']['action']=='copy' and part.stat().st_size>max(source_budget(job)*1.02,source_budget(job)+1024**2):
+    copy_budget=sum(r['size'] for r in job['sources']) if any('trim_start' in r for r in job['sources']) else source_budget(job)
+    if job['smart']['action']=='copy' and part.stat().st_size>max(copy_budget*1.02,copy_budget+1024**2):
         part.unlink()
         raise ReviewRequired('스트림 복사 결과의 용량 증가가 허용 범위를 넘었습니다. 원본을 유지하고 결과 채택을 보류합니다.')
 
