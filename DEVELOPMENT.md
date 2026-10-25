@@ -1,5 +1,7 @@
 # Development and handoff
 
+Windows에서 이어서 오류를 수정하려면 [작업 인계 문서](HANDOFF.md)를 먼저 읽으세요. 최신 작업 브랜치·격리 실행·미해결 사항을 포함합니다.
+
 ## Open in Codex, Claude Code or another editor
 
 Clone the repository, open its root directory, and ask the coding agent to read AGENTS.md and this document before working. The complete application lives in this repository; the original chat is not required.
