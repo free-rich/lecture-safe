@@ -101,6 +101,7 @@ class Scheduler:
             sid = uuid.uuid4().hex[:12]
             s = dict(id=sid, name=(str(name).strip() or f'스케줄 {len(self.data["schedules"])+1}')[:120], folders=folders, files=files, output=str(out), options=copy.deepcopy(options or {}), mode=mode, group_ids=group_ids, grouping=grouping, normalize=normalize is True, tail_policy=tail_policy, preserve_tree=preserve_tree is True, custom_merge=custom_merge is True, at=due, auto_start=auto_start is True or run_now is True, settle_seconds=settle, enabled=True, requested=run_now is True, observed={}, groups=[], last_scan=0, message='저장됨 · 병합은 후보별 승인 필요', created=self.clock())
             self.engine.remember_output(out)
+            if run_now and hasattr(self.engine,'allow_schedule_start'):self.engine.allow_schedule_start()
             self.data['schedules'].append(s)
             self.save()
             return copy.deepcopy(s)
@@ -150,7 +151,9 @@ class Scheduler:
                     for g in s['groups']:
                         if any(key(r) in excluded_keys for r in g['files']) and not any(jid in active for jid in g.get('jobs',[])):g['status']='superseded'
                     s['requested']=True
-                elif action == 'run': s['requested'] = True; s['enabled'] = True
+                elif action == 'run':
+                    s['requested'] = True;s['enabled'] = True
+                    if s['auto_start'] and hasattr(self.engine,'allow_schedule_start'):self.engine.allow_schedule_start()
                 elif action == 'toggle': s['enabled'] = data.get('enabled') is True
                 elif action == 'cancel-pending':
                     self.cancel_pending(sid=sid)
@@ -341,12 +344,12 @@ class Scheduler:
                             if g['status'] == 'approved':
                                 try:
                                     ids.extend(self.enqueue_group(s, g))
-                                    if ids and s['auto_start']:break
+                                    if ids and s['auto_start'] and len(ids)>=getattr(self.engine,'max_parallel',1):break
                                 except Exception as e: g.update(status='failed', error=str(e)); self.save()
                         # Resume only never-started scheduled jobs. User-interrupted jobs require manual resume.
-                        if s['auto_start'] and not self.pause_requested.is_set() and not self.stop.is_set():
+                        if s['auto_start'] and not getattr(self.engine,'queue_paused',False) and not self.pause_requested.is_set() and not self.stop.is_set():
                             ids = [j['id'] for j in self.engine.jobs if j.get('schedule_origin', {}).get('schedule_id') == s['id'] and j['status'] == 'pending']
-                            if ids: self.engine.start(job_ids=ids); break
+                            if ids: self.engine.start(automatic=True,resume_interrupted=False); break
                     except Exception as e:
                         s.update(message='실패: '+str(e), requested=False, last_scan=now)
                         if s['mode'] == 'once': s['scanned_once'] = True
