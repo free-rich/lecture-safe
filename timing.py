@@ -40,10 +40,10 @@ def sum_estimates(values):
     known=[v for v in values if v.get('known')]
     return {'known':len(known)==len(values),'known_seconds':sum(v['total_seconds'] for v in known),'unknown_count':len(values)-len(known),'count':len(values)}
 
-def parallel_schedule(jobs,slots):
+def parallel_schedule(jobs,slots,resume_interrupted=True):
     """Estimate FIFO wall time from measured per-job remaining times, never speed / N."""
     import heapq
-    rows=[j for j in jobs if j['status'] in ('pending','interrupted','encoding','validating') and not j.get('user_paused')]
+    rows=[j for j in jobs if j['status'] in ('pending','interrupted','encoding','validating') and not j.get('user_paused') and (resume_interrupted or j['status']!='interrupted')]
     if any('remaining_seconds' not in j.get('timing',{}) for j in rows):return {'known':False,'jobs':{}}
     running=[];result={};now=0;finish=0
     for j in rows:

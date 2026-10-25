@@ -7,7 +7,7 @@ class ParallelETA(unittest.TestCase):
         self.assertTrue(p['known']);self.assertEqual(p['seconds'],14)
         self.assertEqual(p['jobs']['c'],{'wait_seconds':6,'queue_finish_seconds':14})
     def test_active_progress_and_paused_exclusion(self):
-        p=parallel_schedule([self.job('a',4,'encoding'),self.job('b',10,'validating'),self.job('pause',None,user_paused=True),self.job('c',3)],2)
+        p=parallel_schedule([self.job('a',4,'encoding'),self.job('b',10,'validating'),self.job('pause',None,user_paused=True),self.job('crash',None,'interrupted'),self.job('c',3)],2,resume_interrupted=False)
         self.assertEqual(p['seconds'],10);self.assertEqual(p['jobs']['c']['wait_seconds'],4)
     def test_slot_reduction_waits_for_both_existing_workers(self):
         p=parallel_schedule([self.job('a',4,'encoding'),self.job('b',10,'validating'),self.job('c',3)],1)

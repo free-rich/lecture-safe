@@ -43,6 +43,10 @@ class ConcurrentQueue(unittest.TestCase):
         self.assertEqual(len({j['output'] for j in self.e.jobs}),3)
         self.assertEqual(len(self.e.time_history),4)
         self.assertEqual({r['job_id'] for r in self.e.time_history},{a['id'],b['id'],c['id']})
+        self.e.configure_queue(automatic=False);d=self.add();e=self.add(self.b)
+        state=self.e.snapshot();rows=[j for j in state['jobs'] if j['id'] in (d['id'],e['id'])]
+        self.assertTrue(state['timing_summary']['known'])
+        self.assertAlmostEqual(state['timing_summary']['wall_remaining_seconds'],max(j['timing']['remaining_seconds'] for j in rows))
     def test_global_stop_reaps_both_and_leaves_waiting_job(self):
         jobs=[self.add(),self.add(self.b),self.add()];self.realtime();self.e.configure_queue(parallel=2);self.e.start(automatic=True)
         self.wait(lambda:len(self.e._active)==2 and all(c.proc is not None for c in list(self.e._active.values())))

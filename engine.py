@@ -711,7 +711,7 @@ class Engine(QueueRuntime):
             wait=0;wait_known=True
             for j in jobs:
                 t=j['timing']=self.job_timing(j,index)
-                if j['status'] in ('pending','interrupted','encoding','validating') and not j.get('user_paused'):
+                if j['status'] in ('pending','interrupted','encoding','validating') and not j.get('user_paused') and (not self.queue_automatic or j['status']!='interrupted'):
                     if wait_known:t['wait_seconds']=wait
                     if 'remaining_seconds' in t:
                         wait+=t['remaining_seconds']
@@ -720,11 +720,11 @@ class Engine(QueueRuntime):
             if self.max_parallel>1:
                 for job in jobs:
                     job['timing'].pop('wait_seconds',None);job['timing'].pop('queue_finish_seconds',None)
-            remaining=[({'known':True,'total_seconds':j['timing']['remaining_seconds']} if 'remaining_seconds' in j['timing'] else {'known':False}) for j in jobs if j['status'] in ('pending','interrupted','encoding','validating') and not j.get('user_paused')]
+            remaining=[({'known':True,'total_seconds':j['timing']['remaining_seconds']} if 'remaining_seconds' in j['timing'] else {'known':False}) for j in jobs if j['status'] in ('pending','interrupted','encoding','validating') and not j.get('user_paused') and (not self.queue_automatic or j['status']!='interrupted')]
             summary=dict(sum_estimates(remaining),completed=sum(j['status']=='done' for j in jobs),completed_seconds=sum(j.get('elapsed_seconds',0) for j in jobs if j['status']=='done'),queue_elapsed_seconds=sum(j.get('elapsed_seconds',0) for j in jobs),history_seconds=sum(r.get('elapsed_seconds',0) for r in self.time_history),history_attempts=len(self.time_history),history_approximate=any(r.get('approximate') for r in self.time_history))
             summary['parallel']=self.max_parallel
             if self.max_parallel>1 and remaining:
-                plan=parallel_schedule(jobs,self.max_parallel)
+                plan=parallel_schedule(jobs,self.max_parallel,resume_interrupted=not self.queue_automatic)
                 summary['known']=plan['known']
                 if plan['known']:
                     summary['wall_remaining_seconds']=plan['seconds']
