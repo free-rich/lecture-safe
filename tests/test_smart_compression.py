@@ -127,7 +127,7 @@ class SmartIntegration(unittest.TestCase):
             self.assertLessEqual(j['result_bytes'],self.large.stat().st_size*.9)
             self.assertEqual(j['result_codec'],'hevc')
         else:self.assertEqual(self.packet_hashes(self.large),self.packet_hashes(j['output']))
-        self.assertTrue((self.e.root/'smart-cache.json').exists());self.assertFalse((self.e.root/(j['id']+'.smart')).exists())
+        self.assertTrue((self.e.root/'smart-cache.json').exists());self.assertFalse(list(self.out.glob('.ls-temp-*')))
         with patch('smart_compression.metrics',side_effect=AssertionError('must reuse measured cache')):
             reused=self.run_job(self.large,smart_quality='balanced')
         self.assertTrue(reused['smart']['cached'])

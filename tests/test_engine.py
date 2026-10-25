@@ -310,7 +310,30 @@ class Safety(unittest.TestCase):
         j=self.e.enqueue([str(a),str(b)],self.out,encoder='libx265',approved=True,normalize=True,audio_mode='stereo')
         self.run_jobs();self.assertEqual(j['status'],'done',j)
         streams=self.e.probe(j['output'])['streams'];self.assertEqual(streams[1]['channels'],2);self.assertEqual(streams[1]['sample_rate'],'48000')
-        self.assertAlmostEqual(j['result_duration'],7,delta=1);self.assertFalse(Path(j['output']+'.segments').exists())
+        self.assertAlmostEqual(j['result_duration'],7,delta=1);self.assertFalse(Path(j['output']+'.segments').exists());self.assertFalse(list(self.out.glob('.ls-temp-*')))
+    def test_cleanup_lock_does_not_fail_verified_merge(self):
+        j=self.e.enqueue([str(self.a),str(self.b)],self.out,encoder='libx265',approved=True,normalize=True)
+        with patch('scratch.shutil.rmtree',side_effect=PermissionError('locked')), patch('scratch.time.sleep'):
+            self.run_jobs()
+        self.assertEqual(j['status'],'done',j.get('error'))
+        self.assertTrue(Path(j['output']).exists())
+        self.assertEqual(j['verified'],'duration+streams+full_decode')
+        self.assertEqual(len(j['cleanup_warnings']),1)
+        self.assertTrue(list(self.out.glob('.ls-temp-*')))
+
+    def test_normalize_failure_and_stop_remove_scratch(self):
+        for error in (RuntimeError('synthetic failure'),Stopped()):
+            j=self.e.enqueue([str(self.a),str(self.b)],self.out,encoder='libx265',approved=True,normalize=True)
+            def fail(cmd,log,total=0):
+                Path(cmd[-1]).write_bytes(b'partial segment')
+                raise error
+            with patch.object(self.e,'run_process',side_effect=fail):
+                self.run_jobs()
+            self.assertEqual(j['status'],'interrupted' if isinstance(error,Stopped) else 'failed')
+            self.assertFalse(list(self.out.glob('.ls-temp-*')))
+            # Do not retry the interrupted fixture in the next iteration.
+            j['status']='failed'
+
     def test_normalize_requires_multiple_approved_sources(self):
         with self.assertRaises(ValueError):self.e.enqueue([str(self.a)],self.out,encoder='libx265',normalize=True)
         with self.assertRaises(ValueError):self.e.enqueue([str(self.a),str(self.b)],self.out,encoder='libx265',normalize=True)

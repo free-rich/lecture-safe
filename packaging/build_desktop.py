@@ -21,7 +21,15 @@ if sys.platform=='win32':
 else:command+=['--exclude-module','PySide6']
 if sys.platform=='darwin':command+=['--osx-bundle-identifier','io.lecturesafe.desktop','--target-arch',platform.machine()]
 command+=[str(root/'desktop.py')]
-subprocess.run(command,check=True,cwd=root,env=dict(os.environ,PYINSTALLER_CONFIG_DIR=str(a.work/'cache')))
+build_env=dict(os.environ,PYINSTALLER_CONFIG_DIR=str(a.work/'cache'))
+if sys.platform=='win32':
+    # Foreign Poppler/Conda ICU DLLs on PATH can shadow Windows' system ICU,
+    # which Qt needs. Restrict dependency discovery to Python and Windows;
+    # PyInstaller's Qt hooks add the selected binding's own DLL directories.
+    windows=Path(os.environ['SystemRoot'])
+    build_env['PATH']=os.pathsep.join(dict.fromkeys(str(p) for p in (
+        Path(sys.executable).parent,Path(sys.base_prefix),windows/'System32',windows)))
+subprocess.run(command,check=True,cwd=root,env=build_env)
 if sys.platform=='darwin':
     import tempfile
     with tempfile.TemporaryDirectory(prefix='lecture-safe-signing-') as staging:

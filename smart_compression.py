@@ -8,6 +8,7 @@ import re
 import shutil
 from fractions import Fraction
 from pathlib import Path
+from scratch import workspace
 
 VERSION = 3
 TIERS = {'text': {'ssim': .985, 'edge': .96}, 'balanced': {'ssim': .975, 'edge': .94}}
@@ -129,9 +130,8 @@ def prepare(engine, job, log):
         else:preserve(engine,job,result['reason'])
         return
     if any(s.get('pix_fmt') not in (None,'yuv420p','yuvj420p','nv12') for r in job['sources'] for s in r['streams'] if s['codec_type']=='video'):raise ReviewRequired('자동 압축은 SDR 8-bit 4:2:0 입력만 처리합니다. 10-bit/4:2:2/4:4:4 입력은 원본 보존 또는 수동 설정을 검토하세요.')
-    directory=Path(job['output']).parent/('.smart-'+job['id']);directory.mkdir(exist_ok=True)
     trials=[];threshold=TIERS[job['smart_quality']]
-    try:
+    with workspace(job,log) as directory:
         for rate in rates(job['encoder'],job['smart_quality']):
             tests=[];estimated=0
             for i,row in enumerate(job['sources']):
@@ -167,8 +167,6 @@ def prepare(engine, job, log):
             preserve(engine,job,result['reason'])
         job['smart'].update(result)
         cache[key]=copy.deepcopy(result);engine.save_smart_cache()
-    finally:
-        shutil.rmtree(directory,ignore_errors=True)
 
 
 def guard_result(engine,job,part,log):
@@ -191,14 +189,13 @@ def guard_result(engine,job,part,log):
 def execute_hybrid(engine, job, part, log):
     """Keep compact H.264 packets, encode only large siblings with the same codec family."""
     encoder={'hevc_videotoolbox':'h264_videotoolbox','hevc_nvenc':'h264_nvenc','hevc_qsv':'h264_qsv','libx265':'libx264'}[job['encoder']]
-    directory=Path(job['output']).parent/('.hybrid-'+job['id']);directory.mkdir(exist_ok=True)
-    encoded=[];reports=[];owned=[]
-    try:
+    encoded=[];reports=[]
+    with workspace(job,log) as directory:
         for i,row in enumerate(job['sources']):
             engine.progress.update(stage=f'혼합 병합: 파일 {i+1}/{len(job["sources"])}',percent=0)
             if compact(row):
                 encoded.append(row);reports.append(dict(path=row['path'],action='copy',source_bytes=row['size'],result_bytes=row['size'],reason='이미 작은 파일 · 원본 스트림 유지'));continue
-            clip=directory/(str(i)+'.mkv');owned.append(clip);clip.unlink(missing_ok=True)
+            clip=directory/(str(i)+'.mkv')
             sub=dict(job,id=job['id']+'h'+str(i),encoder=encoder,sources=[row],sample=None,duration=row['duration'],output=str(clip),normalization=None,expected=None,_hybrid_part=True)
             sub.pop('smart',None);sub.pop('smart_rate',None)
             analysis_started=time.monotonic()
@@ -214,9 +211,6 @@ def execute_hybrid(engine, job, part, log):
         if all(r['action']=='copy' for r in reports):job['smart'].update(action='copy',reason='큰 부분도 화질·절감 기준을 동시에 충족하지 못해 모든 원본 스트림 유지')
         merge=dict(job,sources=encoded)
         engine.run_process([engine.ffmpeg,'-hide_banner','-nostdin','-n','-v','warning',*engine.input_args(merge),'-map','0','-c','copy','-progress','pipe:1','-nostats','-f','matroska',str(part)],log,job['duration'])
-    finally:
-        for clip in owned:clip.unlink(missing_ok=True)
-        directory.rmdir()
 
 
 def public(info):
