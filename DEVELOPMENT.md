@@ -1,5 +1,7 @@
 # Development and handoff
 
+Windows에서 이어서 오류를 수정하려면 [작업 인계 문서](HANDOFF.md)를 먼저 읽으세요. 최신 작업 브랜치·격리 실행·미해결 사항을 포함합니다.
+
 ## Open in Codex, Claude Code or another editor
 
 Clone the repository, open its root directory, and ask the coding agent to read AGENTS.md and this document before working. The complete application lives in this repository; the original chat is not required.
@@ -156,3 +158,5 @@ Automatic smart compression now calibrates compact trimmed/audio-converted/norma
 Name template quick insertion buttons use selectionStart/selectionEnd and setRangeText; keep caret/focus, paired selection wrapping, and dispatch input for preview. Literal braces retain Python Formatter escaping (`{{`/`}}`). Do not silently reinterpret unknown fields or weaken portable filename sanitization. Run `node tests/test_name_input.cjs` and `python -m unittest tests.test_naming` for this flow.
 
 Desktop closing handlers must return immediately. CloseController performs activity checks, confirmation and backend shutdown on its worker, then permits the final destroy event. Never invoke a blocking native confirmation API or server shutdown from events.closing. Native smoke checks service evaluate_js from the confirmation worker and require backend completion on close; unit tests cover cancel/retry, coalescing and cleanup errors.
+
+Completed.capture persists successful non-preview full-decode job source fingerprints and output fingerprints to completed-sources.json separately from queue lifetime; scan opt-in exclusion checks both filesystem fingerprints before skipping ffprobe. Missing/changed source/result stays visible. Catalog removal only prunes current rows and whole candidate groups; never modify jobs, media or group library. Dashboard reconciliation clears removed selections/cuts and merge approval.

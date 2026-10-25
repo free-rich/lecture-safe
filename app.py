@@ -81,6 +81,7 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
                     try: engine.start()
                     finally: busy.release()
                     return self.send({'ok':True})
+                if path=='/catalog-remove':return self.send(engine.remove_catalog(data.get('paths')))
                 if path=='/remove': return self.send(engine.remove(jid=data.get('id'),pending_only=data.get('pending_only') is True))
                 if path=='/retry': engine.retry(data['id']); return self.send({'ok':True})
                 if path=='/enqueue':
@@ -93,7 +94,7 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
                     if engine.snapshot()['running'] or not busy.acquire(blocking=False): raise ValueError('다른 작업이 진행 중입니다.')
                     def run():
                         try:
-                            if path=='/scan': engine.scan(data['folder'],data.get('output'))
+                            if path=='/scan': engine.scan(data['folder'],data.get('output'),exclude_completed=data.get('exclude_completed',False))
                             elif path=='/analyze-tails':engine.analyze_tails(**data)
                             elif path=='/analyze-tail':engine.analyze_tail(**data)
                             elif path=='/check-encoder':engine.check_encoder(**data)

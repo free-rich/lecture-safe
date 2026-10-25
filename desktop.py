@@ -142,6 +142,8 @@ def main():
             # Exercise the template buttons in the packaged renderer without touching a queue.
             info['name_input_buttons']=window.evaluate_js("""(()=>{const input=document.getElementById('nameTemplate'),saved=input.value;try{input.value='강의';input.setSelectionRange(0,2);document.querySelectorAll('#nameInsertions button')[3].click();if(input.value!=='(강의)')return false;resetNameTemplate();insertNamePart('{n}');return input.value==='{name}{n}'}finally{input.value=saved;requestNames()}})()""")
             if not info['name_input_buttons']:raise RuntimeError('Name template insertion buttons failed')
+            info['catalog_controls']=window.evaluate_js("!!(document.getElementById('excludeCompleted')&&document.getElementById('removeCatalog')&&typeof removeCatalogSelection==='function')")
+            if not info['catalog_controls']:raise RuntimeError('Catalog controls missing')
             if sys.platform=='win32' and 'clr' in sys.modules:raise RuntimeError('Unexpected CLR dependency')
             info.update(platform=sys.platform,frozen=bool(getattr(sys,'frozen',False)),renderer='qt' if sys.platform=='win32' else 'cocoa',clr_loaded='clr' in sys.modules)
             (state/'gui-smoke-test.json').write_text(json.dumps(info,indent=2),encoding='utf-8')

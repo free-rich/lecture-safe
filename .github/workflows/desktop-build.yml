@@ -2,7 +2,7 @@ name: Desktop builds
 on:
   workflow_dispatch:
   push:
-    branches: [feature/desktop-audio-modes, feature/batch-tail-check, feature/nested-output-folders, feature/readable-output-names, feature/codec-presets, feature/schedules-watch, feature/smart-compression, feature/automation-groups, fix/browser-folder-picker, fix/responsive-close]
+    branches: [feature/desktop-audio-modes, feature/batch-tail-check, feature/nested-output-folders, feature/readable-output-names, feature/codec-presets, feature/schedules-watch, feature/smart-compression, feature/automation-groups, fix/browser-folder-picker, fix/responsive-close, feature/catalog-cleanup]
 permissions:
   contents: read
 jobs:

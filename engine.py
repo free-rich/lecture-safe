@@ -49,6 +49,8 @@ class Engine:
         self.smart_cache=json.loads(self.smart_db.read_text(encoding='utf-8')) if self.smart_db.exists() else {}
         self.db = self.root / 'queue.json'
         self.jobs = json.loads(self.db.read_text(encoding='utf-8')) if self.db.exists() else []
+        from completed import Completed
+        self.completed=Completed(self.root/'completed-sources.json')
         recorded={r['job_id'] for r in self.time_history}
         for r in self.time_history:
             if r.get('status') in ('encoding','validating','comparing'):
@@ -69,6 +71,7 @@ class Engine:
     def save(self):
         with self.lock:
             self._update_clock()
+            self.completed.capture(self.jobs)
             atomic_json(self.db, self.jobs)
             atomic_json(self.timing_db,self.time_history)
 
@@ -255,7 +258,19 @@ class Engine:
         if out==inp or inp.is_relative_to(out):raise ValueError('출력은 입력과 같은 폴더 또는 입력의 상위 폴더로 지정할 수 없습니다. 입력 안의 별도 변환 하위 폴더는 가능합니다.')
         if out==self.root or out.is_relative_to(self.root) or self.root.is_relative_to(out):raise ValueError('출력과 작업 상태 폴더는 분리하세요.')
 
-    def scan(self, folder, output=None):
+    def remove_catalog(self,paths):
+        if not isinstance(paths,list) or not all(isinstance(p,str) for p in paths):raise ValueError('목록에서 제거할 파일을 선택하세요.')
+        with self.lock:
+            remove=set(paths);before=len(self.catalog)
+            self.catalog=[r for r in self.catalog if r['path'] not in remove]
+            visible={r['path'] for r in self.catalog}
+            self.candidates=[c for c in self.candidates if all(p in visible for p in c['paths'])]
+            count=before-len(self.catalog)
+            self.message=f'분석 목록에서 {count}개 제거 · 원본과 대기열은 유지됩니다. 다시 분석하면 표시됩니다.'
+            return {'removed':count}
+
+    def scan(self, folder, output=None, exclude_completed=False):
+        if not isinstance(exclude_completed,bool):raise ValueError('완료 파일 제외 옵션을 확인하세요.')
         if not str(folder).strip(): raise ValueError('입력 폴더를 지정하세요.')
         folder = Path(folder).expanduser().resolve(strict=True)
         if not folder.is_dir(): raise ValueError('입력 폴더를 지정하세요.')
@@ -274,9 +289,11 @@ class Engine:
         for parent,dirs,names in os.walk(folder,followlinks=False):
             dirs[:]=[d for d in dirs if not excluded(Path(parent)/d)]
             files.extend(Path(parent)/name for name in names if not excluded(Path(parent)/name))
-        rows = []
+        rows = [];skipped_completed=0
         for p in sorted(files, key=natural):
             if p.suffix.lower() not in ('.mp4', '.mkv', '.mov', '.webm', '.flv', '.ts', '.m4v') or not p.is_file(): continue
+            if exclude_completed and self.completed.matches(p):
+                skipped_completed+=1;continue
             try: rows.append(self.probe(p))
             except Exception as e: rows.append({'path': str(p), 'error': str(e)})
             self.message = f'분석 {len(rows)}개: {p.name}'
@@ -296,7 +313,7 @@ class Engine:
                 'warning':'파일명/크기는 단서일 뿐입니다. 실제 강의 연속성과 누락 여부를 직접 확인하세요.'})
         with self.lock:
             self.input_root = folder; self.catalog = rows; self.candidates = candidates
-        self.message = f'분석 완료: {len(rows)}개 · 출력 하위 폴더 {len(exclusions)}개 제외'+(' · '+', '.join(str(p) for p in sorted(exclusions)) if exclusions else '')
+        self.message = f'분석 완료: {len(rows)}개 · 검증 완료 원본 {skipped_completed}개 제외 · 출력 하위 폴더 {len(exclusions)}개 제외'+(' · '+', '.join(str(p) for p in sorted(exclusions)) if exclusions else '')
         return rows
 
     @staticmethod
