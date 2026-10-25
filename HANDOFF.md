@@ -1,8 +1,31 @@
-# Windows 오류 수정 작업 인계
+# Mac·Windows 작업 인계
 
 작성: 2026-10-25 (한국 시간). Windows의 Codex/Claude Code에서 이 파일부터 읽으세요. 이전 채팅 없이 이어서 개발할 수 있도록 정리했습니다.
 
-## 1. 지금 이어서 할 일
+## 1. 현재 작업과 다음 할 일
+
+이번 요청은 **기존 수동 대기열을 스케줄이 건너뛰지 않게 하기, 자동 이어 처리, 동시 1개/2개 및 작업별 중지·재개**입니다. 구현과 검증을 진행했고 아래에 상세 동작을 기록했습니다. 코드 기준점은 `ab4c29d523ab4b2776c9a4fdbe46462efed66175`이며 이 인계 문서는 그 뒤의 문서 커밋입니다.
+
+### 새 대기열 사용법
+
+1. ‘4. 대기열 → 자동 처리 시작 / 중단된 작업 재개’를 누르면 수동·스케줄 작업을 공통 등록 순서로 처리합니다. 기본 동시 수는 1개입니다.
+2. ‘대기열 자동 이어 처리’가 켜져 있으면 실행 중 추가한 작업, 비어 있던 대기열에 나중에 추가한 작업, 재시도 준비한 작업도 이어집니다.
+3. 자동 끄기는 현재 작업을 유지하고 다음 변환 시작만 막습니다. 스케줄 폴링이 임의로 다시 켜지 않습니다. 스케줄을 명시적으로 실행/저장하고 실행하면 실행 의도를 다시 허용합니다.
+4. 동시 작업 수 2개를 선택할 수 있습니다. 감소해도 실행 중 작업을 강제 종료하지 않습니다. 한 GPU에서 2개 인코더가 지원되는지와 실제 속도는 대표 미리보기 두 개로 확인하세요. 2배 속도를 보장하지 않습니다.
+5. 각 행 ‘이 작업만 중지 / 이 작업만 재개’는 다른 작업을 유지합니다. 사용자 중지와 interrupted는 스케줄이 자동 재시작하지 않습니다. 전체 시작/재개는 명시적으로 재개합니다. 중지 처리 중이라면 완료 후 다시 시작합니다.
+6. 전체 ‘중지’는 실행 작업 모두와 스케줄 자동화를 멈춥니다. ‘전체 자동화 일시정지’는 스케줄 준비만 멈추며 이미 등록된 대기열은 별도로 처리됩니다.
+7. 재개는 파일/병합을 처음부터 처리합니다. done/failed/needs_review를 무조건 다시 실행하지 않습니다.
+8. 진행률·소요·로그는 작업별입니다. 동시 처리 시간 합계는 겹친 시간을 포함하므로 벽시계 경과와 다릅니다. 모든 대상 작업에 동시 설정과 맞는 실측 자료가 있으면 현재 진행률과 FIFO 슬롯 배정으로 전체 남은 시간을 추정합니다. 자료가 없으면 미정이며 단순히 2로 나누지 않습니다.
+
+### 배포 차단 사항 — 권한 변경 미승인
+
+Windows CI에서 테스트·패키지·설치 검증은 통과했지만, **Actions 아티팩트 저장공간 한도**로 설치 파일 업로드가 실패했습니다. 기존 파일은 삭제하지 않았습니다.
+
+설치본을 초안 릴리스에 직접 업로드하기 위한 Actions `contents: read` → `write` 확대가 **자동 승인 검토에서 거절**됐습니다. 이유는 지속적 저장소 쓰기 권한 확대의 범위가 사용자의 명시적 승인을 받지 않았다는 것입니다. **권한과 워크플로는 변경하지 않았고 현재 `contents: read` 그대로입니다.**
+
+수동 배포용 Windows 작업에만 쓰기 권한을 부여하고 기존 초안 릴리스에 업로드하는 방안은 사용자 승인 대기입니다. 이 문서는 권한 승인이 아닙니다. 다른 토큰/비밀/간접 실행으로 거절을 우회하지 마세요. 로컬 Windows 빌드 자체는 기존 개발 절차대로 가능합니다. 현재 제공된 Windows 설치본의 버전과 새 0.7.0 소스를 혼동하지 마세요.
+
+### 이전 Windows 오류 후속
 
 사용자가 Windows에서 오류가 발생해 **Windows PC에서 소스를 받아 직접 재현·수정**하려고 합니다. 이번에 새로 발생한 오류의 메시지·발생 화면·재현 순서는 아직 전달받지 않았습니다. 아래 과거 문제 중 하나라고 단정하지 말고, 먼저 현재 설치 버전과 새 오류 내용을 확인하세요.
 
@@ -15,16 +38,16 @@
 ## 2. 반드시 최신 작업 브랜치에서 시작
 
 - 비공개 저장소: https://github.com/free-rich/lecture-safe
-- **handoff 포함 브랜치: `feature/catalog-cleanup`**
-- 최신 앱 배포: `v0.6.4-catalog-preview`
-- 해당 앱 코드 커밋: `26a8216a911e85c53c009660637a217c5b169a11`
-- 이 문서는 그 코드 위에 추가된 문서 커밋입니다. **태그만 체크아웃하면 이 handoff는 없습니다.**
+- **handoff 포함 브랜치: `feature/continuous-queue`**
+- 새 소스/Mac 배포: `v0.7.0-queue-preview` (Windows 설치본 업로드는 위 차단 사항 참고)
+- 해당 실행 코드 커밋: `ab4c29d523ab4b2776c9a4fdbe46462efed66175`
+- 이 문서는 그 코드 위에 추가된 문서 커밋입니다. 최신 인계는 브랜치 기준으로 확인하세요.
 - 기본 브랜치에 최신 변경이 모두 병합되었다고 가정하지 마세요. 인계는 위 브랜치 기준입니다.
 
 처음 받을 때 PowerShell:
 
 ```powershell
-git clone --branch feature/catalog-cleanup https://github.com/free-rich/lecture-safe.git
+git clone --branch feature/continuous-queue https://github.com/free-rich/lecture-safe.git
 cd lecture-safe
 git switch -c fix/windows-followup
 ```
@@ -33,8 +56,8 @@ git switch -c fix/windows-followup
 
 ```powershell
 git fetch origin --tags
-git switch feature/catalog-cleanup
-git pull --ff-only origin feature/catalog-cleanup
+git switch feature/continuous-queue
+git pull --ff-only origin feature/continuous-queue
 git switch -c fix/windows-followup
 ```
 
@@ -92,6 +115,7 @@ $lectureWebState = Join-Path $env:TEMP ('lecture-safe-web-' + [guid]::NewGuid().
 | 0.6.2 | 이름 규칙 변수/괄호 삽입, 선택 글자 감싸기, 커서·포커스 유지, 초기화. `{name}`은 변수, 문자 중괄호는 `{{제목}}` | `dashboard.html`, `naming.py`, `tests/test_name_input.cjs`, `tests/test_naming.py` |
 | 0.6.3 | 종료 확인·상태 확인·정리를 UI 종료 콜백 밖 worker로 이동. 취소/반복 클릭/실패 처리. 정리 후 최종 닫기 | `desktop.py`의 `CloseController`, `tests/test_desktop_close.py` |
 | 0.6.4 | 선택 파일을 **분석 목록에서만 제거**, 재분석 복원. 완료 원본 제외 옵션과 대기열 제거 후 유지되는 이력 | `completed.py`, `engine.py`, `app.py`, `dashboard.html`, `tests/test_completed.py` |
+| 0.7.0 | 공통 FIFO 자동 이어 처리, 동시 1개/2개, 작업별 중지·재개·진행률·시계·프로세스, 자동 끄기 존중 | `queue_runtime.py`, `engine.py`, `app.py`, `scheduling.py`, `timing.py`, `tests/test_queue_runtime.py` |
 
 알려진 한계:
 
@@ -133,16 +157,32 @@ ISCC.exe /DSourceDir="$PWD\dist\Lecture Safe" /DOutputDir="$PWD\dist\installer" 
 
 GitHub Actions `Desktop builds`는 `workflow_dispatch`를 지원합니다. **새 수정 브랜치는 push 트리거 목록에 없을 수 있으므로 해당 브랜치로 수동 실행하거나 트리거를 갱신하세요.** 성공 아티팩트 `LS-Windows-Installer`가 설치본, `Lecture-Safe-Windows-x64`가 포터블 개발 패키지입니다. 자체 창(`--gui-smoke-test`)과 백엔드만(`--smoke-test`) 검사는 다릅니다.
 
-## 7. 검증된 기준점
+## 7. 실행 구조와 API (0.7.0)
 
-- v0.6.4 코드: `26a8216a911e85c53c009660637a217c5b169a11`.
-- Windows CI: https://github.com/free-rich/lecture-safe/actions/runs/40122538412
-- Windows Python 145개(143.972초), Node 이름 입력 8개 통과. 설치된 4,148개 파일 누락/해시 검사와 Qt 자체 창 검사 통과.
-- Mac 총 145개 통과: 최초 111개 성공, 실행 경로 문제로 로드되지 않았던 34개를 올바른 경로에서 보완해 통과. 이름 입력/재검사 선택 Node 각각 8개 통과.
-- 합성 영상 실제 병합·전체 디코딩 검증 후 대기열 제거, 완료 제외 옵션 켬/끔, 목록 제거/재분석 복원을 실제 브라우저에서 확인했습니다. 원본 해시 유지.
-- Mac 패키지와 Windows 설치 후 `catalog_controls`, `close_ui_responsive`, `backend_stopped_on_close` 검사 통과.
-- PR 체인(병합 여부는 다시 확인): #9 폴더/이름 입력, #10 종료, #11 목록 정리. 이 브랜치에는 해당 코드가 모두 포함됩니다.
+- 하나의 Engine/상태 폴더만 사용합니다. `engine.worker`는 디스패처이고 `_active`에 작업별 context/thread가 있습니다. 동시 실행을 위해 두 번째 Engine을 만들지 마세요.
+- `queue_runtime.py`: FIFO 슬롯 배정, idle 이후 재시작, 자동 설정, 중지·재개. `stop/proc/progress/_clock`는 thread-local context에 속합니다. worker는 자기 job 복사본을 수정하고 Engine.lock 안에서 공유 job에 게시합니다.
+- queue.json/timing.json/completed-sources.json/CSV와 smart-cache 쓰기는 공유 lock으로 직렬화합니다. 다른 worker의 프로세스/중지 신호/로그/중간 파일을 공유하지 않습니다. 추가 재검사 서비스도 독립 상태를 유지합니다.
+- queue-settings.json에 automatic/parallel/paused를 보존합니다. 재실행 시 자동 켜짐이면 pending만 처리하고 interrupted/user_paused는 명시적 재개를 기다립니다.
+- `/queue-settings`: automatic boolean / parallel 1 또는 2. `/stop-job`, `/resume-job`: id. 기존 `/start`는 공통 자동 처리, `/stop`은 전체 중지입니다. 기존 토큰/Host/Origin/loopback 보호를 유지합니다.
+- `/state`: queue_control, active_progress, jobs[].timing. 기존 progress는 호환용 한 작업 표시이며 전체 병렬 상태는 active_progress로 확인합니다.
+- 시간 참조는 concurrency 설정을 구분합니다. 실행 중 슬롯 수 변경은 mixed로 분류하고 보정 자료에서 제외합니다. 병렬 wall-clock ETA는 모든 실행/대기 작업의 실측이 있을 때 finish-time heap으로 추정합니다. 부족하면 미정이며 작업별 시간 합계를 보여줍니다. 자동 모드에서 명시적 재개를 기다리는 interrupted는 전체 ETA에서 제외합니다.
+- 내부 `Engine.start(job_ids=...)`의 legacy snapshot 호출은 유지하지만 HTTP와 스케줄 자동 시작은 공통 FIFO를 씁니다.
+- FIFO는 스케줄 정의를 저장한 시각이 아니라 실제 작업이 대기열에 등록된 순서입니다. 폴더 분석/스케줄 준비는 기존 worker/busy 정책으로 변환이 없는 시점에 진행합니다.
+- 스케줄 auto_start는 공통 자동 처리를 켜는 역할입니다. 전역 자동 처리가 이미 켜져 있으면 등록된 pending은 출처와 무관하게 실행됩니다.
+- ffprobe/파일시스템 I/O 중에는 중지 완료가 도구 반환까지 지연될 수 있습니다(기존 ffprobe timeout 120초). 현재 한 작업 중지/전체 중지의 실제 프로세스 격리 검증은 FFmpeg 경로를 대상으로 했습니다.
 
-배포: https://github.com/free-rich/lecture-safe/releases/tag/v0.6.4-catalog-preview
+## 8. 최종 검증과 배포
 
-인계 문서만 바뀐 커밋은 앱 바이너리 재빌드가 필요하지 않습니다. Windows에서 코드를 수정한 뒤에는 새 검사 결과와 미해결 사항을 이 문서에 이어 적어 주세요.
+- 실행 코드 기준: ab4c29d523ab4b2776c9a4fdbe46462efed66175.
+- Mac 최종 전체 162개, 267.966초 통과. Node 이름 입력/재검사 선택 각각 8개 통과. 최종 Cocoa 패키지 continuous_queue_controls/close_ui_responsive/backend_stopped_on_close 모두 true.
+- Windows 최종 CI: https://github.com/free-rich/lecture-safe/actions/runs/40168265526
+- Windows 162개, 113.105초 통과. Qt 패키지/설치 후 continuous_queue_controls=true, 4,148개 설치 파일 누락/해시 검사 통과. 실행 결과는 artifact quota로 실패 표시되며 테스트/설치 검증 실패가 아닙니다. Windows 설치본은 업로드되지 않았습니다.
+- 실제 합성 영상 FFmpeg 2개 PID 중첩, 한 작업 중지 중 다른 작업 유지, 실행 중 추가/재개, 두 프로세스 전체 중지, 실패 격리와 전체 디코딩 완료 검사 통과. 원본 SHA256 유지.
+- FIFO/자동 끄기·켜기/idle 깨우기/슬롯 감소/중지 중 재활성화/재시도 후 재시작 회귀 검사 통과.
+- 실제 브라우저: 동시 2개, 자동 시작, 한 작업만 중지, 자동 끄기 확인. 실제 사용자 작업은 변경/중단하지 않았습니다.
+- Node 이름 입력/재검사 선택 각각 8개 통과. 실제 사용자 GPU의 병렬 성능은 측정하지 않았습니다.
+- PR #12가 이번 변경입니다. 이전 #9/#10/#11의 폴더·이름·종료·목록 정리 코드도 이 브랜치에 포함합니다. 병합 여부는 다시 확인하세요.
+
+배포: https://github.com/free-rich/lecture-safe/releases/tag/v0.7.0-queue-preview
+
+Windows에서 새 오류를 수정한 뒤 재현 절차·검사 결과·남은 한계를 갱신하고 커밋·푸시하세요. 상태/로그/개인 경로/토큰/영상은 커밋하지 않습니다.
