@@ -119,3 +119,13 @@ class Dispatcher(unittest.TestCase):
         self.e._work=work;self.e.configure_queue(automatic=True)
         self.wait(lambda:a['status']=='failed' and b['status']=='encoding')
         self.assertIn('injected',a['error'])
+
+    def test_reenable_during_global_stop_does_not_lose_waiting_work(self):
+        a=self.e.add('a');b=self.e.add('b');stopping=threading.Event();finish=threading.Event();original=self.e._work
+        def work(ids):
+            if ids!=['a']:return original(ids)
+            a['status']='encoding';self.e.stop.wait(3);stopping.set();finish.wait(3);a['status']='interrupted'
+        self.e._work=work;self.e.configure_queue(automatic=True)
+        self.wait(lambda:a['status']=='encoding');self.e.halt();self.assertTrue(stopping.wait(2))
+        with self.assertRaises(ValueError):self.e.start(automatic=True)
+        self.e.configure_queue(automatic=True);finish.set();self.wait(lambda:b['status']=='encoding')

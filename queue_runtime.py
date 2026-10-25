@@ -40,7 +40,8 @@ class QueueRuntime:
                 self.queue_automatic=automatic;self.queue_paused=not automatic
                 if not automatic:self._run_ids=set()
             self._save_queue_settings()
-            if self.queue_automatic:self._ensure_dispatch()
+            if self.queue_automatic:
+                self._default_context.stop.clear();self._ensure_dispatch()
             return self.queue_status()
     def allow_schedule_start(self):
         with self.lock:self.queue_paused=False;self._save_queue_settings()
@@ -53,6 +54,7 @@ class QueueRuntime:
     def start(self,job_ids=None,automatic=None,resume_interrupted=True):
         with self.lock:
             if automatic is None and self._dispatch_running:raise ValueError('이미 실행 중입니다.')
+            if resume_interrupted and any(c.stop.is_set() for c in self._active.values()):raise ValueError('중지 처리 완료 후 다시 시작하세요.')
             if automatic is not None:
                 if not isinstance(automatic,bool):raise ValueError('자동 처리 설정을 확인하세요.')
                 self.queue_automatic=automatic;self.queue_paused=not automatic;self._save_queue_settings()

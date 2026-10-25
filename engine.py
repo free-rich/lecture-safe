@@ -80,7 +80,9 @@ class Engine(QueueRuntime):
             if context and context.job:
                 target=next(j for j in self.jobs if j['id']==context.id)
                 paused=target.get('user_paused',False) if context.job.get('status')!='done' else False
-                target.clear();target.update(copy.deepcopy(context.job));target['user_paused']=paused
+                published=copy.deepcopy(context.job)
+                for key in set(target)-set(published):del target[key]
+                target.update(published);target['user_paused']=paused
             self.completed.capture(self.jobs)
             atomic_json(self.db, self.jobs)
             atomic_json(self.timing_db,self.time_history)
