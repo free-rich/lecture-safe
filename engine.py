@@ -9,7 +9,7 @@ from editing import apply_ranges, kept_duration, analyze as analyze_tail_media
 import smart_compression as smart
 from queue_runtime import QueueRuntime
 import copy
-from timing import profile as timing_profile, estimate as time_estimate, sum_estimates, history_index
+from timing import profile as timing_profile, estimate as time_estimate, sum_estimates, history_index, parallel_schedule
 
 ENCODERS = tuple(SPECS)
 def process_options():
@@ -723,5 +723,12 @@ class Engine(QueueRuntime):
             remaining=[({'known':True,'total_seconds':j['timing']['remaining_seconds']} if 'remaining_seconds' in j['timing'] else {'known':False}) for j in jobs if j['status'] in ('pending','interrupted','encoding','validating') and not j.get('user_paused')]
             summary=dict(sum_estimates(remaining),completed=sum(j['status']=='done' for j in jobs),completed_seconds=sum(j.get('elapsed_seconds',0) for j in jobs if j['status']=='done'),queue_elapsed_seconds=sum(j.get('elapsed_seconds',0) for j in jobs),history_seconds=sum(r.get('elapsed_seconds',0) for r in self.time_history),history_attempts=len(self.time_history),history_approximate=any(r.get('approximate') for r in self.time_history))
             summary['parallel']=self.max_parallel
-            if self.max_parallel>1 and remaining:summary['known']=False;summary['parallel_note']='동시 실행은 자원 경합으로 전체 완료 시각을 확정하지 않습니다. 작업별 실측을 확인하세요.'
+            if self.max_parallel>1 and remaining:
+                plan=parallel_schedule(jobs,self.max_parallel)
+                summary['known']=plan['known']
+                if plan['known']:
+                    summary['wall_remaining_seconds']=plan['seconds']
+                    for job in jobs:job['timing'].update(plan['jobs'].get(job['id'],{}))
+                    summary['parallel_note']='동시 설정의 실측과 현재 진행률 기반 추정 · CPU/GPU/디스크 경합에 따라 달라집니다.'
+                else:summary['parallel_note']='동시 설정의 측정 자료가 부족해 전체 완료 시각은 미정입니다. 작업별 실측을 확인하세요.'
             return json.loads(json.dumps({'platform':sys.platform,'encoder_profiles':self.encoder_profiles(),'encoder_checks':self.encoder_checks,'nvidia_check':self.nvidia_check,'environment':self.environment,'tail_checks':self.tail_checks,'tail_batch':self.tail_batch,'catalog':self.catalog,'candidates':self.candidates,'jobs':jobs,'timing_summary':summary,'queue_control':self.queue_status(),'active_progress':{k:dict(v.progress) for k,v in self._active.items()},'progress':self.progress,'message':self.message,'estimates':estimates,'running':bool(self.worker and self.worker.is_alive())}))

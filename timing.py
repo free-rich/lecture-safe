@@ -39,3 +39,22 @@ def estimate(job, history):
 def sum_estimates(values):
     known=[v for v in values if v.get('known')]
     return {'known':len(known)==len(values),'known_seconds':sum(v['total_seconds'] for v in known),'unknown_count':len(values)-len(known),'count':len(values)}
+
+def parallel_schedule(jobs,slots):
+    """Estimate FIFO wall time from measured per-job remaining times, never speed / N."""
+    import heapq
+    rows=[j for j in jobs if j['status'] in ('pending','interrupted','encoding','validating') and not j.get('user_paused')]
+    if any('remaining_seconds' not in j.get('timing',{}) for j in rows):return {'known':False,'jobs':{}}
+    running=[];result={};now=0;finish=0
+    for j in rows:
+        if j['status'] not in ('encoding','validating'):continue
+        seconds=max(0,j['timing']['remaining_seconds']);heapq.heappush(running,seconds)
+        result[j['id']]={'wait_seconds':0,'queue_finish_seconds':seconds};finish=max(finish,seconds)
+    for j in rows:
+        if j['status'] in ('encoding','validating'):continue
+        while len(running)>=slots:
+            now=heapq.heappop(running)
+            while running and running[0]<=now:heapq.heappop(running)
+        end=now+max(0,j['timing']['remaining_seconds']);heapq.heappush(running,end)
+        result[j['id']]={'wait_seconds':now,'queue_finish_seconds':end};finish=max(finish,end)
+    return {'known':True,'seconds':finish,'jobs':result}
