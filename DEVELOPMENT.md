@@ -34,7 +34,7 @@ Private repository access requires your own authorized GitHub account. Use the n
 - Rechecks: state/rechecks/checks.json, independent worker, logs and SHA-256 history.
 - Current input catalog and selection are not persisted on the server; re-scan after a backend restart.
 - Stop/resume restarts the current video or merge job from the beginning; completed jobs are skipped.
-- The encoder processes a snapshot of the queue when Start is clicked. Jobs appended during a run require another Start after it finishes.
+- QueueRuntime dispatches FIFO into 1/2 slots. Automatic mode drains newly appended pending work; legacy Engine.start() without automatic keeps snapshot semantics for callers/tests. HTTP Start and schedule auto-start explicitly enable the common queue.
 - Normal merge uses FFmpeg concat only when stream signatures match. Explicit normalized merge encodes each input to common FPS/SAR, SDR BT.709 and AAC 48 kHz stereo, then concatenates without an extra video encode. Full output validation follows.
 - Normalization supports equal-resolution 8-bit SDR with exactly one video and one audio stream. Do not relax track checks by silently dropping streams.
 - Final publication uses an exclusive hardlink. APFS/HFS+/NTFS are supported targets; exFAT/FAT and some network filesystems may fail. Partials remain on failures.
@@ -160,3 +160,9 @@ Name template quick insertion buttons use selectionStart/selectionEnd and setRan
 Desktop closing handlers must return immediately. CloseController performs activity checks, confirmation and backend shutdown on its worker, then permits the final destroy event. Never invoke a blocking native confirmation API or server shutdown from events.closing. Native smoke checks service evaluate_js from the confirmation worker and require backend completion on close; unit tests cover cancel/retry, coalescing and cleanup errors.
 
 Completed.capture persists successful non-preview full-decode job source fingerprints and output fingerprints to completed-sources.json separately from queue lifetime; scan opt-in exclusion checks both filesystem fingerprints before skipping ffprobe. Missing/changed source/result stays visible. Catalog removal only prunes current rows and whole candidate groups; never modify jobs, media or group library. Dashboard reconciliation clears removed selections/cuts and merge approval.
+
+## Continuous queue execution
+
+queue_runtime.py owns the dispatcher and thread-local execution contexts (stop/proc/progress/clock). There is still exactly one Engine and one shared state lock. Workers mutate a private job copy and publish under Engine.lock in save(), preserving server-side user_paused state. Shared smart cache reads/mutations and persistence use the same lock. CSV, queue, timing and completed history are serialized. Each job owns its log, scratch/output paths and process; verification service remains independent.
+
+Idle dispatchers exit so scan and schedule preparation can run. Enqueue under lock restarts automatic dispatch without an exit/enqueue lost-wakeup race. Settings distinguish default off from user-paused off, so schedule polling cannot silently reactivate user-paused dispatch. Explicit schedule run clears that veto; it never auto-resumes interrupted/user-paused jobs. Global HTTP Start explicitly resumes those jobs. Slot reductions only affect new dispatch. Timing profiles distinguish concurrency configuration; mixed runs do not calibrate ETA. Parallel aggregate wall-clock ETA is intentionally not inferred from single-job speed.

@@ -123,8 +123,9 @@ def prepare(engine, job, log):
             # Explicit normalization/edits allow measured whole-group calibration.
             if not job.get('normalization'):raise ReviewRequired('작은 파일과 큰 파일이 섞인 병합입니다. 형식을 맞춰 병합을 승인하거나 개별 처리하세요.')
     cache=engine.smart_cache;key=cache_key(engine,job)
-    if key in cache:
-        result=copy.deepcopy(cache[key]);job['smart'].update(result,cached=True)
+    with engine.lock:cached=copy.deepcopy(cache.get(key))
+    if cached is not None:
+        result=cached;job['smart'].update(result,cached=True)
         if result['action']=='encode':job['smart_rate']=result['rate']
         else:preserve(engine,job,result['reason'])
         return
@@ -166,7 +167,8 @@ def prepare(engine, job, log):
             result.update(action='copy',reason='화질 기준과 절감률을 동시에 충족하지 못해 원본 스트림 유지')
             preserve(engine,job,result['reason'])
         job['smart'].update(result)
-        cache[key]=copy.deepcopy(result);engine.save_smart_cache()
+        with engine.lock:
+            cache[key]=copy.deepcopy(result);engine.save_smart_cache()
     finally:
         shutil.rmtree(directory,ignore_errors=True)
 
@@ -181,8 +183,9 @@ def guard_result(engine,job,part,log):
         preserve(engine,job,'실제 결과의 절감률이 10% 미만: 결과를 채택하지 않고 원본 스트림 유지')
         engine.run_process(engine.command(job,part),log,job['duration'])
         if job['smart'].get('cache_key') and job['smart']['cache_key'] in engine.smart_cache:
-            engine.smart_cache[job['smart']['cache_key']].update(action='copy',reason=job['smart']['reason'],projected_bytes=int(source_budget(job)))
-            engine.save_smart_cache()
+            with engine.lock:
+                engine.smart_cache[job['smart']['cache_key']].update(action='copy',reason=job['smart']['reason'],projected_bytes=int(source_budget(job)))
+                engine.save_smart_cache()
     if job['smart']['action']=='copy' and part.stat().st_size>max(source_budget(job)*1.02,source_budget(job)+1024**2):
         part.unlink()
         raise ReviewRequired('스트림 복사 결과의 용량 증가가 허용 범위를 넘었습니다. 원본을 유지하고 결과 채택을 보류합니다.')

@@ -1,4 +1,4 @@
-"""Lecture Safe: immutable-source, single-worker FFmpeg job engine (Python 3.10+)."""
+"""Lecture Safe: immutable-source, bounded-concurrency FFmpeg job engine (Python 3.10+)."""
 from __future__ import annotations
 import csv, hashlib, json, math, os, re, shutil, subprocess, sys, threading, time, uuid
 from pathlib import Path
@@ -7,6 +7,8 @@ from codec_presets import SPECS, spec as codec_spec, settings as codec_settings,
 from naming import stem_for, allocate, occupied_names
 from editing import apply_ranges, kept_duration, analyze as analyze_tail_media
 import smart_compression as smart
+from queue_runtime import QueueRuntime
+import copy
 from timing import profile as timing_profile, estimate as time_estimate, sum_estimates, history_index
 
 ENCODERS = tuple(SPECS)
@@ -28,12 +30,14 @@ def fingerprint(path):
 def natural(value):
     return [int(x) if x.isdigit() else x.casefold() for x in re.split(r'(\d+)', str(value))]
 
-class Engine:
+class Engine(QueueRuntime):
     def __init__(self, state, ffmpeg=None, ffprobe=None):
+        self._init_runtime()
         self.root = Path(state).resolve(); self.root.mkdir(parents=True, exist_ok=True)
         self.ffmpeg = ffmpeg or os.environ.get('FFMPEG', 'ffmpeg')
         self.ffprobe = ffprobe or os.environ.get('FFPROBE', 'ffprobe')
         self.lock = threading.RLock(); self.stop = threading.Event(); self.worker = None
+        self._load_queue_settings()
         self.encoder_checks={};self._encoder_profiles=None
         self.nvidia_check = {}; self.proc = None; self.progress = {}; self.message = ''; self.catalog = []; self.candidates = []
         self.environment=environment(self.root,self.ffmpeg)
@@ -53,6 +57,7 @@ class Engine:
         self.completed=Completed(self.root/'completed-sources.json')
         recorded={r['job_id'] for r in self.time_history}
         for r in self.time_history:
+            if r.get('profile'):r['profile'].setdefault('concurrency',1)
             if r.get('status') in ('encoding','validating','comparing'):
                 r.update(status='interrupted',approximate=True)
         for j in self.jobs:
@@ -66,20 +71,28 @@ class Engine:
         self.save()
 
     def save_smart_cache(self):
-        atomic_json(self.smart_db,self.smart_cache)
+        with self.lock:atomic_json(self.smart_db,self.smart_cache)
 
     def save(self):
         with self.lock:
             self._update_clock()
+            context=getattr(self._local,'context',None)
+            if context and context.job:
+                target=next(j for j in self.jobs if j['id']==context.id)
+                paused=target.get('user_paused',False) if context.job.get('status')!='done' else False
+                target.clear();target.update(copy.deepcopy(context.job));target['user_paused']=paused
             self.completed.capture(self.jobs)
             atomic_json(self.db, self.jobs)
             atomic_json(self.timing_db,self.time_history)
 
     def _update_clock(self):
-        if self._clock:
-            c=self._clock;elapsed=max(0,time.monotonic()-c['start'])
-            c['job']['elapsed_seconds']=c['base']+elapsed
-            c['entry']['elapsed_seconds']=elapsed
+        for context in [self._default_context,*list(self._active.values())]:
+            c=context._clock
+            if c:
+                elapsed=max(0,time.monotonic()-c['start'])
+                c['job']['elapsed_seconds']=c['base']+elapsed;c['entry']['elapsed_seconds']=elapsed
+                target=next((j for j in self.jobs if j['id']==c['job']['id']),None)
+                if target:target['elapsed_seconds']=c['base']+elapsed
 
     def _phase(self,phase):
         if self._clock:self._clock.update(phase=phase,phase_start=time.monotonic())
@@ -96,20 +109,21 @@ class Engine:
             selected_opts=codec_settings(encoder,bitrate,crf,preset,prores_profile)
             bitrate=selected_opts['bitrate'];crf=selected_opts['crf']
             plans=[dict(sources=g,duration=sum(kept_duration(r) for r in g),encoder=encoder or ('hevc_videotoolbox' if sys.platform=='darwin' else 'libx265'),bitrate=int(bitrate),crf=int(crf),audio_mode=audio_mode,normalization=bool(merge and normalize),sample=None,environment_id=self.environment['id'],gpu_index=self.gpu_index(gpu_index) if encoder.endswith('_nvenc') else None,storage_id=storage_id(output)) for g in groups]
-            for plan in plans:plan.update(codec_settings(plan['encoder'],bitrate,crf,preset,prores_profile))
+            for plan in plans:plan['execution_parallelism']=self.max_parallel;plan.update(codec_settings(plan['encoder'],bitrate,crf,preset,prores_profile))
             index=history_index(self.time_history)
             estimates=[time_estimate(j,index) for j in plans]
             return dict(sum_estimates(estimates),estimates=estimates,duration=sum(kept_duration(r) for r in sources))
 
     def job_timing(self,j,index=None):
-        plan=dict(j,execution_environment_id=self.environment['id']) if j['status']!='done' else j
+        plan=dict(j,execution_environment_id=self.environment['id'],execution_parallelism=j.get('execution_parallelism',self.max_parallel) if j['id'] in self._active else self.max_parallel) if j['status']!='done' else j
         e=time_estimate(plan,self.time_history if index is None else index)
         result={'estimate':e,'elapsed_seconds':j.get('elapsed_seconds',0),'approximate':j.get('timing_approximate',False)}
-        active=self._clock and self._clock['job']['id']==j['id']
+        context=self._active.get(j['id']);clock=context._clock if context else self._default_context._clock
+        active=clock and clock['job']['id']==j['id']
         if active:
-            c=self._clock;phase=c['phase'];phase_elapsed=max(0,time.monotonic()-c['phase_start'])
+            c=clock;phase=c['phase'];phase_elapsed=max(0,time.monotonic()-c['phase_start'])
             result.update(attempt_seconds=max(0,time.monotonic()-c['start']),phase=phase)
-            live=self.progress.get('remaining_seconds')
+            live=(context.progress if context else self.progress).get('remaining_seconds')
             if e['known']:
                 if phase=='encoding':remaining=(live if live is not None and not j.get('normalization') else max(0,e['encode_seconds']-phase_elapsed))+e['validation_seconds']+e['compare_seconds']
                 elif phase=='validating':remaining=(live if live is not None else max(0,e['validation_seconds']-phase_elapsed))+e['compare_seconds']
@@ -420,6 +434,7 @@ class Engine:
             j.update(strategy=strategy,smart_quality=smart_quality)
             j.update(opts);j['codec']=selected['codec'];j['container']=selected['container']
             j['name_template']=name_template;j['name_index']=name_index
+            j['execution_parallelism']=self.max_parallel
             j['estimate_at_enqueue']=time_estimate(j,self.time_history)
             if j['estimate_at_enqueue']['known']:j['estimated_total_seconds']=j['estimate_at_enqueue']['total_seconds']
             space = self.check_space(j)
@@ -429,7 +444,9 @@ class Engine:
             j['space_estimate'] = space
             j['log'] = str(self.root/(jid+'.log'))
             self.remember_output(out)
-            self.jobs.append(j); self.save(); return j
+            self.jobs.append(j); self.save()
+            if self.queue_automatic:self._ensure_dispatch()
+            return j
 
     def estimate_bytes(self,j):
         # CRF has no fixed bitrate: reserve twice source bytes, never promise compression.
@@ -571,16 +588,6 @@ class Engine:
         j['ssim']=float(found[-1]) if found else None
         j['projected_bytes']=int(part.stat().st_size/j['duration']*j['sources'][0]['duration'])
 
-    def start(self, job_ids=None):
-        with self.lock:
-            if self.worker and self.worker.is_alive(): raise ValueError('이미 실행 중입니다.')
-            self.stop.clear(); self.worker = threading.Thread(target=self._work,args=(job_ids,),daemon=True); self.worker.start()
-
-    def halt(self):
-        self.stop.set()
-        with self.lock: p = self.proc
-        if p: self.terminate(p)
-
     def _work(self, job_ids=None):
         for j in self.jobs[:]:
             if job_ids is not None and j["id"] not in job_ids: continue
@@ -589,7 +596,11 @@ class Engine:
             part = Path(j['output']+'.partial'); log = self.root/(j['id']+'.log')
             with self.lock:
                 if j['status'] not in ('pending','interrupted'):continue
+                context=getattr(self._local,'context',None)
+                if context:
+                    original=j;j=copy.deepcopy(original);context.job=j;original['status']='encoding'
                 j['status']='encoding'
+                j['execution_parallelism']='mixed' if context and context.mixed else self.max_parallel
                 j['execution_environment_id']=self.environment['id']
                 j['estimate_at_start']=time_estimate(j,self.time_history)
                 if j['estimate_at_start']['known']:j['estimated_at_start_seconds']=j['estimate_at_start']['total_seconds']
@@ -687,7 +698,7 @@ class Engine:
             estimates=[];legacy_refs={};pending_totals={}
             for j in self.jobs:
                 key=(j['encoder'],j['bitrate'],j['crf'],j.get('audio_mode','preserve'))
-                if j['status'] in ('pending','interrupted'):pending_totals[key]=pending_totals.get(key,0)+j['duration']
+                if j['status'] in ('pending','interrupted') and not j.get('user_paused'):pending_totals[key]=pending_totals.get(key,0)+j['duration']
                 if j.get('strategy','manual')=='manual' and j['status']=='done' and j.get('execution_environment_id',j.get('environment_id'))==self.environment['id'] and j.get('speed',0)>0 and j.get('duration',0)>0 and 'validation_seconds' in j:legacy_refs[key]=j
             for key,j in legacy_refs.items():
                 pending=pending_totals.get(key,0)
@@ -697,12 +708,17 @@ class Engine:
             wait=0;wait_known=True
             for j in jobs:
                 t=j['timing']=self.job_timing(j,index)
-                if j['status'] in ('pending','interrupted','encoding','validating'):
+                if j['status'] in ('pending','interrupted','encoding','validating') and not j.get('user_paused'):
                     if wait_known:t['wait_seconds']=wait
                     if 'remaining_seconds' in t:
                         wait+=t['remaining_seconds']
                         if wait_known:t['queue_finish_seconds']=wait
                     else:wait_known=False
-            remaining=[({'known':True,'total_seconds':j['timing']['remaining_seconds']} if 'remaining_seconds' in j['timing'] else {'known':False}) for j in jobs if j['status'] in ('pending','interrupted','encoding','validating')]
+            if self.max_parallel>1:
+                for job in jobs:
+                    job['timing'].pop('wait_seconds',None);job['timing'].pop('queue_finish_seconds',None)
+            remaining=[({'known':True,'total_seconds':j['timing']['remaining_seconds']} if 'remaining_seconds' in j['timing'] else {'known':False}) for j in jobs if j['status'] in ('pending','interrupted','encoding','validating') and not j.get('user_paused')]
             summary=dict(sum_estimates(remaining),completed=sum(j['status']=='done' for j in jobs),completed_seconds=sum(j.get('elapsed_seconds',0) for j in jobs if j['status']=='done'),queue_elapsed_seconds=sum(j.get('elapsed_seconds',0) for j in jobs),history_seconds=sum(r.get('elapsed_seconds',0) for r in self.time_history),history_attempts=len(self.time_history),history_approximate=any(r.get('approximate') for r in self.time_history))
-            return json.loads(json.dumps({'platform':sys.platform,'encoder_profiles':self.encoder_profiles(),'encoder_checks':self.encoder_checks,'nvidia_check':self.nvidia_check,'environment':self.environment,'tail_checks':self.tail_checks,'tail_batch':self.tail_batch,'catalog':self.catalog,'candidates':self.candidates,'jobs':jobs,'timing_summary':summary,'progress':self.progress,'message':self.message,'estimates':estimates,'running':bool(self.worker and self.worker.is_alive())}))
+            summary['parallel']=self.max_parallel
+            if self.max_parallel>1 and remaining:summary['known']=False;summary['parallel_note']='동시 실행은 자원 경합으로 전체 완료 시각을 확정하지 않습니다. 작업별 실측을 확인하세요.'
+            return json.loads(json.dumps({'platform':sys.platform,'encoder_profiles':self.encoder_profiles(),'encoder_checks':self.encoder_checks,'nvidia_check':self.nvidia_check,'environment':self.environment,'tail_checks':self.tail_checks,'tail_batch':self.tail_batch,'catalog':self.catalog,'candidates':self.candidates,'jobs':jobs,'timing_summary':summary,'queue_control':self.queue_status(),'active_progress':{k:dict(v.progress) for k,v in self._active.items()},'progress':self.progress,'message':self.message,'estimates':estimates,'running':bool(self.worker and self.worker.is_alive())}))
