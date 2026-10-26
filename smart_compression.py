@@ -10,7 +10,7 @@ from fractions import Fraction
 from pathlib import Path
 from scratch import workspace
 
-VERSION = 3
+VERSION = 4
 TIERS = {'text': {'ssim': .985, 'edge': .96}, 'balanced': {'ssim': .975, 'edge': .94}}
 SUPPORTED = ('hevc_videotoolbox', 'hevc_nvenc', 'hevc_qsv', 'libx265')
 
@@ -132,7 +132,8 @@ def prepare(engine, job, log):
     if any(s.get('pix_fmt') not in (None,'yuv420p','yuvj420p','nv12') for r in job['sources'] for s in r['streams'] if s['codec_type']=='video'):raise ReviewRequired('자동 압축은 SDR 8-bit 4:2:0 입력만 처리합니다. 10-bit/4:2:2/4:4:4 입력은 원본 보존 또는 수동 설정을 검토하세요.')
     trials=[];threshold=TIERS[job['smart_quality']]
     with workspace(job,log) as directory:
-        for rate in rates(job['encoder'],job['smart_quality']):
+        candidates=rates(job['encoder'],job['smart_quality'])
+        for rate in candidates:
             tests=[];estimated=0
             for i,row in enumerate(job['sources']):
                 samples=windows(row,job.get('sample'))
@@ -154,6 +155,10 @@ def prepare(engine, job, log):
             trial={'rate':rate,'min_ssim':min(t['pixel'] for t in tests),'min_edge':min(t['edge'] for t in tests),'projected_bytes':int(estimated),'samples':tests}
             trial['passed']=trial['min_ssim']>=threshold['ssim'] and trial['min_edge']>=threshold['edge']
             trials.append(trial)
+            # Detailed lecture screens may narrowly miss edge quality even at CRF 23.
+            # Try better quality, never a weaker threshold, and retain the savings guard.
+            if len(trials)==3 and job['encoder']=='libx265' and job['smart_quality']=='balanced' and not any(t['passed'] for t in trials):
+                candidates.extend({'mode':'crf','value':q} for q in (20,17))
         qualified=[t for t in trials if t['passed'] and (job.get('sample') or t['projected_bytes']<=source_budget(job)*.9)]
         result={'trials':trials,'threshold':threshold,'cache_key':key}
         if qualified:
@@ -164,7 +169,11 @@ def prepare(engine, job, log):
             raise ReviewRequired('미리보기 구간의 화질 기준을 충족하지 못했습니다. 원본을 유지하거나 수동 모드에서 비교하세요.')
         else:
             result.update(action='copy',reason='화질 기준과 절감률을 동시에 충족하지 못해 원본 스트림 유지')
-            preserve(engine,job,result['reason'])
+            job['smart'].update(result)
+            try:preserve(engine,job,result['reason'])
+            except ReviewRequired:
+                job['smart'].update(action='review',reason='모든 자동 후보가 화질 또는 10% 절감 기준 미달이며 편집/병합 구성상 원본 복사도 불가합니다.')
+                raise
         job['smart'].update(result)
         cache[key]=copy.deepcopy(result);engine.save_smart_cache()
 

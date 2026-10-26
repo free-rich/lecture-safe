@@ -135,6 +135,8 @@ Compatible H.264 mixed groups retain compact original segments and encode only t
 
 Calibration shares the encoding worker and cancellation event (no background encoder racing with active user work); standalone result rechecks remain independent. Cache identities include source fingerprints, policy version, environment, encoder/GPU, quality tier, preset, audio, trim and normalization. Store metrics in smart-cache.json and queue.json; dashboard snapshots omit detailed sample arrays to keep frequent polls smaller. Timing profiles distinguish smart strategy/action/rate from old fixed-rate jobs. Scratch clips are generated one at a time under registered output directories and removed after metrics. Needs-review outputs are not published. All-cache and sample policies are optional fields for old queue compatibility.
 
+Policy v4 extends only x265/balanced calibration with CRF 20/17 when all initial 29/26/23 candidates fail quality. It does not lower SSIM/edge thresholds or relax the 10% projected/actual savings guards. It leaves ordinary successful calibration at three candidates. Record trials and thresholds before attempting preservation, so an edited merge that cannot be copied retains diagnostic scores with action=review. Do not deploy by restarting a live worker; existing packaged processes retain their loaded policy until a safe restart.
+
 Tests cover packet preservation in single compact copies, decoded-frame identity and 44.1kHz audio preservation in compact merges, compatible hybrid groups, review-and-continue for incompatible groups, cache reuse, per-encoder quality arguments, real calibration scores and actual-size fallback. Synthetic text/motion matrices on Mac must be reported separately from untested Windows hardware performance.
 
 
