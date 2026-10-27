@@ -115,6 +115,12 @@ class MaintenanceHTTP(unittest.TestCase):
                         with self.assertRaises(urllib.error.HTTPError) as error:request(path,{'confirmed':True},**kwargs)
                         self.assertEqual(error.exception.code,403)
                         error.exception.close()
+                for action in ('update','run','remove'):
+                    with self.assertRaises(urllib.error.HTTPError) as error:
+                        request('/schedules/'+action,{'sid':'deleted'})
+                    self.assertEqual(error.exception.code,400)
+                    with error.exception:
+                        self.assertIn('새로고침',json.load(error.exception)['error'])
                 with self.assertRaises(urllib.error.HTTPError) as error:request('/reset',{})
                 self.assertEqual(error.exception.code,400)
                 error.exception.close()

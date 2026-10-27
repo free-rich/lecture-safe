@@ -10,7 +10,7 @@ from fractions import Fraction
 from pathlib import Path
 from scratch import workspace
 
-VERSION = 4
+VERSION = 5
 TIERS = {'text': {'ssim': .985, 'edge': .96}, 'balanced': {'ssim': .975, 'edge': .94}}
 SUPPORTED = ('hevc_videotoolbox', 'hevc_nvenc', 'hevc_qsv', 'libx265')
 
@@ -58,7 +58,12 @@ def options(job):
 
 
 def can_copy(engine, job):
-    return (not job.get('sample') and job.get('audio_mode','preserve')=='preserve' and not any('trim_start' in r for r in job['sources']) and all(engine.signature(r)==engine.signature(job['sources'][0]) for r in job['sources']))
+    rows=job['sources']
+    # Only a prefix can be copied safely without seeking to a non-keyframe.
+    # Full decoding and duration validation still gate final publication.
+    edits=any('trim_start' in r for r in rows)
+    prefixes=all(r.get('trim_start',0)==0 and compact(r) for r in rows)
+    return (not job.get('sample') and job.get('audio_mode','preserve')=='preserve' and (not edits or prefixes) and all(engine.signature(r)==engine.signature(rows[0]) for r in rows))
 
 
 def preserve(engine, job, reason):
@@ -124,8 +129,9 @@ def prepare(engine, job, log):
             # Explicit normalization/edits allow measured whole-group calibration.
             if not job.get('normalization'):raise ReviewRequired('작은 파일과 큰 파일이 섞인 병합입니다. 형식을 맞춰 병합을 승인하거나 개별 처리하세요.')
     cache=engine.smart_cache;key=cache_key(engine,job)
-    if key in cache:
-        result=copy.deepcopy(cache[key]);job['smart'].update(result,cached=True)
+    with engine.lock:cached=copy.deepcopy(cache.get(key))
+    if cached is not None:
+        result=cached;job['smart'].update(result,cached=True)
         if result['action']=='encode':job['smart_rate']=result['rate']
         else:preserve(engine,job,result['reason'])
         return
@@ -175,7 +181,8 @@ def prepare(engine, job, log):
                 job['smart'].update(action='review',reason='모든 자동 후보가 화질 또는 10% 절감 기준 미달이며 편집/병합 구성상 원본 복사도 불가합니다.')
                 raise
         job['smart'].update(result)
-        cache[key]=copy.deepcopy(result);engine.save_smart_cache()
+        with engine.lock:
+            cache[key]=copy.deepcopy(result);engine.save_smart_cache()
 
 
 def guard_result(engine,job,part,log):
@@ -188,9 +195,11 @@ def guard_result(engine,job,part,log):
         preserve(engine,job,'실제 결과의 절감률이 10% 미만: 결과를 채택하지 않고 원본 스트림 유지')
         engine.run_process(engine.command(job,part),log,job['duration'])
         if job['smart'].get('cache_key') and job['smart']['cache_key'] in engine.smart_cache:
-            engine.smart_cache[job['smart']['cache_key']].update(action='copy',reason=job['smart']['reason'],projected_bytes=int(source_budget(job)))
-            engine.save_smart_cache()
-    if job['smart']['action']=='copy' and part.stat().st_size>max(source_budget(job)*1.02,source_budget(job)+1024**2):
+            with engine.lock:
+                engine.smart_cache[job['smart']['cache_key']].update(action='copy',reason=job['smart']['reason'],projected_bytes=int(source_budget(job)))
+                engine.save_smart_cache()
+    copy_budget=sum(r['size'] for r in job['sources']) if any('trim_start' in r for r in job['sources']) else source_budget(job)
+    if job['smart']['action']=='copy' and part.stat().st_size>max(copy_budget*1.02,copy_budget+1024**2):
         part.unlink()
         raise ReviewRequired('스트림 복사 결과의 용량 증가가 허용 범위를 넘었습니다. 원본을 유지하고 결과 채택을 보류합니다.')
 

@@ -79,7 +79,7 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
                     scheduler.action('pause',paused=True);engine.halt();return self.send({'ok':True})
                 if path=='/start':
                     if not busy.acquire(blocking=False): raise ValueError('분석/도구 확인 중입니다.')
-                    try: engine.start()
+                    try: engine.start(automatic=True)
                     finally: busy.release()
                     return self.send({'ok':True})
                 if path=='/catalog-remove':return self.send(engine.remove_catalog(data.get('paths')))
@@ -87,6 +87,9 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
                 if path=='/reset':
                     from maintenance import reset_application
                     return self.send(reset_application(engine,scheduler,verifier,busy,confirmed=data.get('confirmed')))
+                if path=='/queue-settings':return self.send(engine.configure_queue(**data))
+                if path=='/stop-job':engine.halt_job(data['id']);return self.send({'ok':True})
+                if path=='/resume-job':engine.resume_job(data['id']);return self.send({'ok':True})
                 if path=='/remove': return self.send(engine.remove(jid=data.get('id'),pending_only=data.get('pending_only') is True))
                 if path=='/retry': engine.retry(data['id']); return self.send({'ok':True})
                 if path=='/enqueue':
@@ -133,6 +136,8 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
     connection=engine.root/'connection.json'
     connection.write_text(json.dumps({'url':url,'pid':__import__('os').getpid()}),encoding='utf-8')
     if __import__('os').name!='nt':connection.chmod(0o600)
+    # Resume only pending jobs; interrupted/user-paused jobs require explicit user action.
+    if engine.queue_automatic:engine.configure_queue(automatic=True)
     scheduler.start()
     if ready: ready(url,server,verifier)
     if browser: webbrowser.open(url)
@@ -141,7 +146,7 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
         scheduler.stop.set()
         if scheduler.thread:scheduler.thread.join(timeout=15)
         connection.unlink(missing_ok=True)
-        engine.halt();engine.stop_tail()
+        engine.halt(disable_automatic=False);engine.stop_tail()
         if verifier: verifier.engine.halt()
         if engine.worker: engine.worker.join(timeout=15)
         server.server_close()

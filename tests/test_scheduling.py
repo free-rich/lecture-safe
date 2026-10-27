@@ -44,7 +44,7 @@ class SchedulingTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.s.action('approve',s['id'],group=g['id'],paths=[a,b],merge=True)
         self.s.action('approve',s['id'],group=g['id'],paths=[b,a],merge=True,approved=True,normalize=True)
         self.s.tick(); self.assertEqual(self.e.jobs[0]['paths'],[b,a]); self.assertTrue(self.e.jobs[0]['normalize'])
-        self.e.start.assert_called_once_with(job_ids=['0'])
+        self.e.start.assert_called_once_with(automatic=True,resume_interrupted=False)
     def test_individual_choice_and_partial_selection(self):
         a=self.file('2026-01-01 1.mkv'); b=self.file('2026-01-01 2.mkv')
         s=self.create(); self.run_schedule(s['id']); g=self.s.find(s['id'])['groups'][0]
@@ -78,6 +78,14 @@ class SchedulingTests(unittest.TestCase):
         self.run_schedule(s['id']);self.assertFalse(self.e.jobs)
         self.e.worker=None;before=(self.e.catalog,self.e.candidates,self.e.input_root,self.e.message);self.s.tick()
         self.assertEqual((self.e.catalog,self.e.candidates,self.e.input_root,self.e.message),before)
+    def test_queue_pause_prevents_schedule_from_reenabling_dispatch(self):
+        a=self.file('solo.mkv')
+        saved=self.s.create(files=[a],output=str(self.base/'out'),auto_start=True)
+        self.s.action('run',saved['id']);self.e.queue_paused=True;self.s.tick()
+        self.assertEqual(len(self.e.jobs),1);self.e.start.assert_not_called()
+        self.e.queue_paused=False;self.s.tick()
+        self.e.start.assert_called_once_with(automatic=True,resume_interrupted=False)
+
     def test_busy_and_pause(self):
         self.file('lecture.mkv');s=self.create();self.s.action('run',s['id']);self.busy.acquire();self.s.tick();self.busy.release();self.assertFalse(self.e.jobs)
         self.s.action('pause',paused=True);self.s.tick();self.assertFalse(self.e.jobs)

@@ -1,6 +1,6 @@
 # Development and handoff
 
-Windows에서 이어서 오류를 수정하려면 [작업 인계 문서](HANDOFF.md)를 먼저 읽으세요. 최신 작업 브랜치·격리 실행·미해결 사항을 포함합니다.
+Mac·Windows에서 이어서 개발하려면 [작업 인계 문서](HANDOFF.md)를 먼저 읽으세요. 최신 작업 브랜치·격리 실행·미해결 사항을 포함합니다.
 
 ## Open in Codex, Claude Code or another editor
 
@@ -34,7 +34,7 @@ Private repository access requires your own authorized GitHub account. Use the n
 - Rechecks: state/rechecks/checks.json, independent worker, logs and SHA-256 history.
 - Current input catalog and selection are not persisted on the server; re-scan after a backend restart.
 - Stop/resume restarts the current video or merge job from the beginning; completed jobs are skipped.
-- The encoder processes a snapshot of the queue when Start is clicked. Jobs appended during a run require another Start after it finishes.
+- QueueRuntime dispatches FIFO into 1/2 slots. Automatic mode drains newly appended pending work; legacy Engine.start() without automatic keeps snapshot semantics for callers/tests. HTTP Start and schedule auto-start explicitly enable the common queue.
 - Normal merge uses FFmpeg concat only when stream signatures match. Explicit normalized merge encodes each input to common FPS/SAR, SDR BT.709 and AAC 48 kHz stereo, then concatenates without an extra video encode. Full output validation follows.
 - Normalization supports equal-resolution 8-bit SDR with exactly one video and one audio stream. Do not relax track checks by silently dropping streams.
 - Final publication uses an exclusive hardlink. APFS/HFS+/NTFS are supported targets; exFAT/FAT and some network filesystems may fail. Partials remain on failures.
@@ -126,7 +126,7 @@ maintenance-ui.js provides separate confirmation prompts and buttons; initial re
 
 `scheduling.py` owns `schedules.json`, stable-file observations, explicit ordered review groups and a durable fingerprint ledger. A shared preparation lock serializes scans/enqueues with scheduler preparation; it reuses the single Engine and restores its interactive catalog after preparing jobs. Watch scans wait for every same-day sibling to settle. Date grouping uses filenames and the immediate parent directory. No date means an individual job; late segments remain under review. An optional custom group preserves the selected file order across dates.
 
-Queue entries carry `schedule_origin` before Engine.save, so startup can recover an enqueue claim if scheduling state was not saved. The ledger survives queue and schedule removal. A changed approved source fails registration; groups never silently refresh an approval. Per-file enqueue success is committed before the next file. No automatic failed/interrupted retry. `Engine.start(job_ids=...)` restricts auto-start to the schedule's own pending jobs, whereas manual start retains its previous all-pending behavior. A stop request pauses the scheduling service to avoid immediate restart. Runtime JSON and discovery tokens must not enter Git.
+Queue entries carry `schedule_origin` before Engine.save, so startup can recover an enqueue claim if scheduling state was not saved. The ledger survives queue and schedule removal. A changed approved source fails registration; groups never silently refresh an approval. Per-file enqueue success is committed before the next file. No automatic failed/interrupted retry. Legacy `Engine.start(job_ids=...)` can restrict an internal finite run, but schedule auto-start and HTTP Start now drain the common FIFO with automatic=True; resume_interrupted=False protects user-stopped jobs. A stop request pauses the scheduling service to avoid immediate restart. Runtime JSON and discovery tokens must not enter Git.
 
 The existing loopback token/Host/Origin checks protect `/schedules`, `/schedules/save`, `/schedules/run`, `/schedules/approve`, `/schedules/toggle`, `/schedules/remove`, `/schedules/pause`. Mutations use JSON POST with X-Token. Read definitions with GET /schedules. Save fields are name/folders/files/output/options/mode/at/auto_start/custom_merge; `mode` is manual/once/watch, `at` is a local ISO datetime. Approval requires sid, group, ordered paths, merge, approved, normalize. Endpoint details are implemented in Scheduler.create/action; never send private tokens to a remote automation service.
 
@@ -185,3 +185,19 @@ Windows packaging limits the PyInstaller subprocess PATH to the selected Python 
 ### Windows 읽기 전용 임시 폴더 (v0.6.6)
 
 Windows에서 앱이 생성한 임시 폴더에도 읽기 전용 속성이 붙으면 빈 폴더의 삭제가 WinError 5로 실패할 수 있습니다. v0.6.6은 해당 실행이 소유한 임시 트리를 정리할 때 PermissionError와 읽기 전용 속성을 확인하고, 그 속성만 해제한 뒤 삭제를 다시 시도합니다. 심볼릭 링크·재분석 지점은 따라가지 않으며 원본·최종 결과·기존 폴더를 정리 대상으로 채택하지 않습니다. 실제 잠금/권한 문제의 재시도와 정리 경고는 유지합니다. 합성 읽기 전용 파일·디렉터리 삭제 검사와 기존 잠금·실패·중단·정상 병합 회귀 검사를 수행합니다. 실행 중인 앱은 새 빌드 적용을 위해 중단하지 않습니다.
+## Continuous queue execution
+
+queue_runtime.py owns the dispatcher and thread-local execution contexts (stop/proc/progress/clock). There is still exactly one Engine and one shared state lock. Workers mutate a private job copy and publish under Engine.lock in save(), preserving server-side user_paused state. Shared smart cache reads/mutations and persistence use the same lock. CSV, queue, timing and completed history are serialized. Each job owns its log, scratch/output paths and process; verification service remains independent.
+
+Idle dispatchers exit so scan and schedule preparation can run. Enqueue under lock restarts automatic dispatch without an exit/enqueue lost-wakeup race. Settings distinguish default off from user-paused off, so schedule polling cannot silently reactivate user-paused dispatch. Explicit schedule run clears that veto; it never auto-resumes interrupted/user-paused jobs. Global HTTP Start explicitly resumes those jobs. Slot reductions only affect new dispatch. Timing profiles distinguish concurrency configuration; mixed runs do not calibrate ETA. Parallel wall-clock ETA uses a FIFO finish-time heap only when every included job has a measured remaining estimate; otherwise it stays unknown. It never divides single-job speed by slot count.
+
+Compact prefix preservation: smart.can_copy accepts approved zero-start tail cuts only for compact sources with identical signatures and original audio. Engine.enqueue permits this narrow smart merge without normalization. copy_prefix_merge remuxes each trimmed prefix, verifies its signature/duration, concatenates the original/remuxed streams, and always removes its owned scratch clips. The final ordinary full decode and exclusive publication still apply. Start cuts, incompatible streams, audio conversion, previews and explicit strategy=copy editing retain prior restrictions. Copy growth guard uses original total bytes for variable-bitrate prefixes, not a duration-proportional estimate. Policy cache version 4 invalidates prior edited decisions.
+
+Mac archive delivery: remove only AppleDouble sidecars from the staged bundle before signing, exclude resource-fork/extended-attribute preservation when zipping, and verify the app after extracting the produced ZIP. A signed pre-archive staging bundle alone is insufficient: Finder metadata/sidecars from a synced workspace can invalidate extracted nested framework seals. Application source/media/state are not removed by this staging cleanup.
+
+
+## Schedule feedback and Mac integration (v0.7.1)
+
+Missing schedule/library IDs raise actionable ValueError instead of empty StopIteration. Group and schedule edits supersede unqueued tail_review snapshots as well as review/approved/failed. The group apply button saves the revision then requests linked schedules; without links it creates a group-only manual schedule after clearing unrelated draft inputs. Existing queue snapshots/ledger remain immutable. Browser reconciliation preserves draft inputs when a deleted editor target disappears. Preview never mutates state. Run node tests/test_automation_ui.cjs as well as existing Node checks. Windows scratch ownership/cleanup and history maintenance coexist with QueueRuntime; reset also restores queue dispatcher settings. Compact prefix merge uses owned scratch.workspace, never adopts a legacy copy-segments directory.
+
+Combined smart policy uses cache version 5 so neither platform's version-4 decisions are reused under the merged policy.

@@ -117,3 +117,8 @@ Windows에서 앱이 생성한 임시 폴더에도 읽기 전용 속성이 붙�
 
 
 v0.6.6 targeted validation: four scratch tests passed (read-only tree, actual Win32 directory lock, transient retry/ownership, original-error preservation). Three synthetic engine regressions passed (verified merge with cleanup denied, failure/stop cleanup, mixed-FPS/audio normalized merge). Separate frozen backend and Qt native GUI smoke passed, including responsive close and stopped backend. No active user encoder/verifier was stopped to deploy this change; the new installer is kept separate for installation after active work finishes.
+
+
+## Windows integration and schedule feedback — 2026-10-27
+
+Integrated origin/fix/compact-tail-copy (01a3ebc) with the Windows scratch cleanup, calibrated x265 fallback and history maintenance changes. Python 3.12 with bundled FFmpeg/ffprobe: 186 isolated tests passed in 303.060 seconds. Existing Node selection/name tests (8 each), maintenance UI guards and new automation UI scenarios passed. An additional HTTP regression verified actionable 400 messages for deleted schedule update/run/remove targets. Source Qt smoke verified maintenance and continuous queue controls together, native close responsiveness and backend shutdown. These are synthetic tests, not GPU throughput or user recording quality measurements. Production frontend-only replacement preserved running status and queue IDs; new backend deployment waits for an idle application.

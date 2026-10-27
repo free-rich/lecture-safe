@@ -21,6 +21,8 @@ def reset_engine(engine):
     engine.tail_checks={};engine.tail_batch={};engine.smart_cache={};engine.output_folders=set()
     engine.encoder_checks={};engine.nvidia_check={};engine._encoder_profiles=None
     engine.stop.clear();engine.tail_stop.clear()
+    engine.queue_automatic=False;engine.queue_paused=False;engine.max_parallel=1
+    engine._run_ids=set();engine._save_queue_settings()
     engine.completed.data={'sources':{},'jobs':[]};engine.completed.seen=set()
     for path,value in ((engine.completed.path,engine.completed.data),(engine.tail_db,{}),
                        (engine.smart_db,{}),(engine.output_db,[])):
