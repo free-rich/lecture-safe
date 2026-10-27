@@ -5,6 +5,7 @@ Read README.md and DEVELOPMENT.md before editing. These rules apply to all contr
 ## Protect recordings and active work
 
 - Never modify or delete input media. Never automatically delete final output media.
+- Do not use the source checkout as a default production media staging area. After user-authorized delivery, retire only explicitly allowlisted redundant staging copies whose destination has just passed a fresh checksum comparison; exclude original inputs and active files, preserve the final destination, and retain an app reference if the running version needs it.
 - Keep originals outside the output directory and runtime state separate. A dedicated output subdirectory beneath the scanned input root is supported; prune registered output directories during scans and reject selecting files inside the output directory. Preserve the explicit merge approval requirement.
 - Never restart or stop a running encoder or verifier merely to deploy a source change. Check the live status first. Prefer dashboard-only updates that require only a browser reload. If backend changes require a restart, wait for active work to finish or obtain the user's instruction to stop it.
 - Never initialize a second Engine against an active encoder state directory: initialization performs crash recovery and writes queue.json. Use read-only HTTP /state to inspect a running instance.

@@ -8,6 +8,7 @@ from naming import stem_for, allocate, occupied_names
 from editing import apply_ranges, kept_duration, analyze as analyze_tail_media
 import smart_compression as smart
 from scratch import workspace
+from publication import publish
 from queue_runtime import QueueRuntime
 import copy
 from timing import profile as timing_profile, estimate as time_estimate, sum_estimates, history_index, parallel_schedule
@@ -660,8 +661,8 @@ class Engine(QueueRuntime):
                     finally:j['compare_seconds']=time.monotonic()-comparison_started
                 for r in j['sources']:
                     if fingerprint(r['path']) != {k:r[k] for k in ('size','mtime_ns')}: raise ValueError('처리 중 원본 변경 감지')
-                # link is exclusive and atomic; no overwriting a file that appeared meanwhile.
-                os.link(part,j['output']); part.unlink()
+                warnings=publish(part,j['output'],cancelled=self.stop.is_set)
+                if warnings:j.setdefault('cleanup_warnings',[]).extend(warnings)
                 j.update(result_codec=next(s['codec_name'] for s in result['streams'] if s['codec_type']=='video'),status='done',result_bytes=result['size'],result_duration=result['duration'],speed=j['duration']/j['encode_seconds'],verified='duration+streams+full_decode')
             except Exception as e:
                 j['status']='interrupted' if self.stop.is_set() or isinstance(e,Stopped) else 'needs_review' if isinstance(e,smart.ReviewRequired) else 'failed'
