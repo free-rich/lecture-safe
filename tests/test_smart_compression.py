@@ -17,6 +17,44 @@ def row(rate=600,codec='h264',width=1920,height=1080,fps='30/1',duration=100):
     return dict(path='sample.mkv',size=int(rate*1000*duration/8),duration=duration,streams=[dict(codec_type='video',codec_name=codec,width=width,height=height,avg_frame_rate=fps)])
 
 class SmartPolicy(unittest.TestCase):
+    def calibrate(self, directory, scores):
+        from unittest.mock import Mock
+        r=row(3000);r.update(trim_start=0,trim_end=90)
+        j=dict(id='test',output=str(Path(directory)/'result.mkv'),sources=[r],duration=90,encoder='libx265',strategy='smart',smart_quality='balanced',audio_mode='preserve',sample=None,normalization=None)
+        e=Mock();e.smart_cache={};e.environment={'id':'synthetic'};e.progress={}
+        e.command.side_effect=lambda sub,clip:[str(clip)]
+        e.run_process.side_effect=lambda cmd,*args:Path(cmd[0]).write_bytes(b'x'*100)
+        e.probe.return_value={'duration':6}
+        with patch('smart_compression.metrics',side_effect=scores),patch('smart_compression.shutil.disk_usage',return_value=type('Disk',(),{'free':1024**3})()):
+            e.lock=threading.RLock()
+            smart.prepare(e,j,Path(directory)/'test.log')
+        return j,e
+    def test_balanced_tries_higher_quality_without_lowering_threshold(self):
+        with tempfile.TemporaryDirectory() as d:
+            scores=[{'pixel':.99,'edge':.935}]*9+[{'pixel':.995,'edge':.95}]*6
+            j,e=self.calibrate(d,scores)
+            self.assertEqual([t['rate']['value'] for t in j['smart']['trials']],[29,26,23,20,17])
+            self.assertEqual(j['smart_rate']['value'],20)
+            self.assertEqual(j['smart']['threshold'],{'ssim':.975,'edge':.94})
+            self.assertEqual(j['smart']['action'],'encode')
+    def test_balanced_success_does_not_run_extra_candidates(self):
+        with tempfile.TemporaryDirectory() as d:
+            j,e=self.calibrate(d,[{'pixel':.99,'edge':.95}]*9)
+            self.assertEqual([t['rate']['value'] for t in j['smart']['trials']],[29,26,23])
+            self.assertEqual(j['smart_rate']['value'],29)
+    def test_unpreservable_review_keeps_all_failure_scores(self):
+        captured=[]
+        original=smart.preserve
+        def preserve(e,j,reason):
+            captured.append(j)
+            return original(e,j,reason)
+        with tempfile.TemporaryDirectory() as d,patch('smart_compression.preserve',side_effect=preserve):
+            with self.assertRaises(smart.ReviewRequired):self.calibrate(d,[{'pixel':.99,'edge':.93}]*15)
+            j=captured[0]
+            self.assertEqual(j['smart']['action'],'review')
+            self.assertEqual(len(j['smart']['trials']),5)
+            self.assertTrue(all(not t['passed'] for t in j['smart']['trials']))
+            self.assertFalse(Path(j['output']).exists())
     def test_compact_is_resolution_fps_and_codec_aware(self):
         self.assertTrue(smart.compact(row()));self.assertFalse(smart.compact(row(2500)))
         self.assertFalse(smart.compact(row(codec='ffv1')));self.assertFalse(smart.compact(row(600,width=320,height=180)))
@@ -146,14 +184,15 @@ class SmartIntegration(unittest.TestCase):
         self.assertIsNone(j['normalization'])
     def test_large_auto_trials_choose_measured_quality_or_safe_copy(self):
         j=self.run_job(self.large,smart_quality='balanced')
-        self.assertEqual(len(j['smart']['trials']),3)
+        trials=j['smart']['trials']
+        self.assertEqual(len(trials),3 if any(t['passed'] for t in trials[:3]) else 5)
         for t in j['smart']['trials']:
             self.assertEqual(len(t['samples']),3);self.assertTrue(0<=t['min_ssim']<=1);self.assertTrue(0<=t['min_edge']<=1)
         if j['smart']['action']=='encode':
             self.assertLessEqual(j['result_bytes'],self.large.stat().st_size*.9)
             self.assertEqual(j['result_codec'],'hevc')
         else:self.assertEqual(self.packet_hashes(self.large),self.packet_hashes(j['output']))
-        self.assertTrue((self.e.root/'smart-cache.json').exists());self.assertFalse((self.e.root/(j['id']+'.smart')).exists())
+        self.assertTrue((self.e.root/'smart-cache.json').exists());self.assertFalse(list(self.out.glob('.ls-temp-*')))
         with patch('smart_compression.metrics',side_effect=AssertionError('must reuse measured cache')):
             reused=self.run_job(self.large,smart_quality='balanced')
         self.assertTrue(reused['smart']['cached'])
@@ -184,7 +223,8 @@ class SmartIntegration(unittest.TestCase):
         long=self.area/'long-gop.mkv'
         subprocess.run([FF,'-v','error','-f','lavfi','-i','testsrc2=size=320x180:rate=24','-f','lavfi','-i','sine=frequency=440:sample_rate=44100','-t','12','-c:v','libx264','-crf','15','-g','250','-c:a','aac','-b:a','64k','-ac','1',str(long)],check=True)
         self.e.catalog.append(self.e.probe(long));j=self.run_job(long,smart_quality='balanced')
-        self.assertEqual(len(j['smart']['trials']),3)
+        trials=j['smart']['trials']
+        self.assertEqual(len(trials),3 if any(t['passed'] for t in trials[:3]) else 5)
         self.assertTrue(all(len(t['samples'])==3 for t in j['smart']['trials']))
     def test_copy_mode_rejects_editing(self):
         with self.assertRaises(ValueError):self.e.enqueue([str(self.small)],str(self.out),strategy='copy',cuts={str(self.small):{'start':0,'end':2,'approved':True}})

@@ -21,7 +21,9 @@ class GroupLibrary:
         self.s.data.setdefault('library',[])
 
     def find(self,gid):
-        return next(g for g in self.s.data['library'] if g['id']==gid)
+        item=next((g for g in self.s.data['library'] if g['id']==gid),None)
+        if item is None:raise ValueError('그룹이 삭제되었거나 없습니다. 목록을 새로고침한 뒤 대상을 다시 선택하거나 새로 저장하세요.')
+        return item
 
     def save(self,name='',files=None,merge=True,approved=False,normalize=False,tail_policy='off',options=None,gid=None,output='',**unused):
         from scheduling import identity,EXTENSIONS,OPTIONS
@@ -46,7 +48,7 @@ class GroupLibrary:
         for schedule in self.s.data['schedules']:
             if gid and gid in schedule.get('group_ids',[]):
                 for candidate in schedule['groups']:
-                    if candidate.get('library_id')==gid and candidate['status'] in ('review','approved','failed'):
+                    if candidate.get('library_id')==gid and candidate['status'] in ('review','approved','failed','tail_review'):
                         candidate.update(status='superseded',error='그룹 수정됨 · 다음 준비에서 새 구성을 사용합니다.')
                 schedule['requested']=False
         self.s.save();return copy.deepcopy(group)
@@ -59,7 +61,7 @@ class GroupLibrary:
             if gid in schedule.get('group_ids',[]):
                 schedule['group_ids'].remove(gid)
                 for candidate in schedule['groups']:
-                    if candidate.get('library_id')==gid and candidate['status'] in ('review','approved','failed'):candidate.update(status='superseded',error='그룹 삭제됨 · 등록된 작업/원본은 유지')
+                    if candidate.get('library_id')==gid and candidate['status'] in ('review','approved','failed','tail_review'):candidate.update(status='superseded',error='그룹 삭제됨 · 등록된 작업/원본은 유지')
         self.s.save();return {'ok':True}
 
     def split(self,gid,paths,name='',approved=False):

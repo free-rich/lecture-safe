@@ -7,6 +7,7 @@ from codec_presets import SPECS, spec as codec_spec, settings as codec_settings,
 from naming import stem_for, allocate, occupied_names
 from editing import apply_ranges, kept_duration, analyze as analyze_tail_media
 import smart_compression as smart
+from scratch import workspace
 from queue_runtime import QueueRuntime
 import copy
 from timing import profile as timing_profile, estimate as time_estimate, sum_estimates, history_index, parallel_schedule
@@ -509,28 +510,26 @@ class Engine(QueueRuntime):
         return cmd+['-progress','pipe:1','-nostats','-f',container,str(part)]
 
     def normalized_merge(self,j,part,log):
-        j['_normalized_segments']=True
-        directory=Path(j['output']+'.segments');directory.mkdir(exist_ok=True)
-        normalized=[]
-        for i,source in enumerate(j['sources']):
-            if self.stop.is_set():raise Stopped()
-            clip=directory/(str(i)+'.'+codec_spec(j['encoder'])['extension'])
-            if clip.exists():clip.unlink()
-            sub=dict(j,sources=[source],sample=None,_normalize_part=True,duration=kept_duration(source))
-            self.progress.update(stage=f'형식 통일 {i+1}/{len(j["sources"])}',percent=0)
-            self.run_process(self.command(sub,clip),log,kept_duration(source))
-            normalized.append(self.probe(clip))
-        if any(self.signature(r)!=self.signature(normalized[0]) for r in normalized[1:]):
-            raise ValueError('형식을 통일한 중간 파일의 스트림이 일치하지 않아 병합을 중단했습니다.')
-        merge=dict(j,sources=normalized)
-        self.progress.update(stage='통일된 파일 병합',percent=0)
-        self.run_process([self.ffmpeg,'-hide_banner','-nostdin','-n','-v','warning',*self.input_args(merge),'-map','0','-c','copy','-progress','pipe:1','-nostats','-f',codec_spec(j['encoder'])['container'],str(part)],log,j['duration'])
+        with workspace(j,log) as directory:
+            normalized=[]
+            for i,source in enumerate(j['sources']):
+                if self.stop.is_set():raise Stopped()
+                clip=directory/(str(i)+'.'+codec_spec(j['encoder'])['extension'])
+                if clip.exists():clip.unlink()
+                sub=dict(j,sources=[source],sample=None,_normalize_part=True,duration=kept_duration(source))
+                self.progress.update(stage=f'형식 통일 {i+1}/{len(j["sources"])}',percent=0)
+                self.run_process(self.command(sub,clip),log,kept_duration(source))
+                normalized.append(self.probe(clip))
+            if any(self.signature(r)!=self.signature(normalized[0]) for r in normalized[1:]):
+                raise ValueError('형식을 통일한 중간 파일의 스트림이 일치하지 않아 병합을 중단했습니다.')
+            merge=dict(j,sources=normalized)
+            self.progress.update(stage='통일된 파일 병합',percent=0)
+            self.run_process([self.ffmpeg,'-hide_banner','-nostdin','-n','-v','warning',*self.input_args(merge),'-map','0','-c','copy','-progress','pipe:1','-nostats','-f',codec_spec(j['encoder'])['container'],str(part)],log,j['duration'])
 
     def copy_prefix_merge(self,j,part,log):
         """Cut approved trailing prefixes without transcoding compact compatible streams."""
-        directory=Path(j['output']+'.copy-segments');directory.mkdir(exist_ok=True)
         sources=[]
-        try:
+        with workspace(j,log) as directory:
             for i,row in enumerate(j['sources']):
                 if 'trim_start' not in row:
                     sources.append(row);continue
@@ -544,9 +543,6 @@ class Engine(QueueRuntime):
                 sources.append(actual)
             merge=dict(j,sources=sources)
             self.run_process(self.command(merge,part),log,j['duration'])
-        finally:
-            for clip in directory.glob('*.mkv'):clip.unlink()
-            directory.rmdir()
 
     def run_process(self,cmd,log,total=0):
         with log.open('a', encoding='utf-8') as err:
@@ -666,11 +662,6 @@ class Engine(QueueRuntime):
                     if fingerprint(r['path']) != {k:r[k] for k in ('size','mtime_ns')}: raise ValueError('처리 중 원본 변경 감지')
                 # link is exclusive and atomic; no overwriting a file that appeared meanwhile.
                 os.link(part,j['output']); part.unlink()
-                if j.get('normalization') or j.get('_normalized_segments'):
-                    for i in range(len(j['sources'])):
-                        clip=Path(j['output']+'.segments')/(str(i)+'.'+codec_spec(j['encoder'])['extension'])
-                        if clip.exists(): clip.unlink()
-                    Path(j['output']+'.segments').rmdir()
                 j.update(result_codec=next(s['codec_name'] for s in result['streams'] if s['codec_type']=='video'),status='done',result_bytes=result['size'],result_duration=result['duration'],speed=j['duration']/j['encode_seconds'],verified='duration+streams+full_decode')
             except Exception as e:
                 j['status']='interrupted' if self.stop.is_set() or isinstance(e,Stopped) else 'needs_review' if isinstance(e,smart.ReviewRequired) else 'failed'
@@ -707,6 +698,15 @@ class Engine(QueueRuntime):
             ids = {j['id'] for j in removed}
             self.jobs = [j for j in self.jobs if j['id'] not in ids]
             self.save(); self.report()
+            return {'removed':len(removed)}
+
+    def clear_completed(self):
+        """Forget only finished queue rows; keep media and deduplication history."""
+        with self.lock:
+            removed=[j for j in self.jobs if j['status']=='done']
+            self.completed.capture(self.jobs)
+            self.jobs=[j for j in self.jobs if j['status']!='done']
+            self.save();self.report()
             return {'removed':len(removed)}
 
     def report(self):

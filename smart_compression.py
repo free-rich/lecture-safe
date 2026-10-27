@@ -8,8 +8,9 @@ import re
 import shutil
 from fractions import Fraction
 from pathlib import Path
+from scratch import workspace
 
-VERSION = 4
+VERSION = 5
 TIERS = {'text': {'ssim': .985, 'edge': .96}, 'balanced': {'ssim': .975, 'edge': .94}}
 SUPPORTED = ('hevc_videotoolbox', 'hevc_nvenc', 'hevc_qsv', 'libx265')
 
@@ -135,10 +136,10 @@ def prepare(engine, job, log):
         else:preserve(engine,job,result['reason'])
         return
     if any(s.get('pix_fmt') not in (None,'yuv420p','yuvj420p','nv12') for r in job['sources'] for s in r['streams'] if s['codec_type']=='video'):raise ReviewRequired('자동 압축은 SDR 8-bit 4:2:0 입력만 처리합니다. 10-bit/4:2:2/4:4:4 입력은 원본 보존 또는 수동 설정을 검토하세요.')
-    directory=Path(job['output']).parent/('.smart-'+job['id']);directory.mkdir(exist_ok=True)
     trials=[];threshold=TIERS[job['smart_quality']]
-    try:
-        for rate in rates(job['encoder'],job['smart_quality']):
+    with workspace(job,log) as directory:
+        candidates=rates(job['encoder'],job['smart_quality'])
+        for rate in candidates:
             tests=[];estimated=0
             for i,row in enumerate(job['sources']):
                 samples=windows(row,job.get('sample'))
@@ -160,6 +161,10 @@ def prepare(engine, job, log):
             trial={'rate':rate,'min_ssim':min(t['pixel'] for t in tests),'min_edge':min(t['edge'] for t in tests),'projected_bytes':int(estimated),'samples':tests}
             trial['passed']=trial['min_ssim']>=threshold['ssim'] and trial['min_edge']>=threshold['edge']
             trials.append(trial)
+            # Detailed lecture screens may narrowly miss edge quality even at CRF 23.
+            # Try better quality, never a weaker threshold, and retain the savings guard.
+            if len(trials)==3 and job['encoder']=='libx265' and job['smart_quality']=='balanced' and not any(t['passed'] for t in trials):
+                candidates.extend({'mode':'crf','value':q} for q in (20,17))
         qualified=[t for t in trials if t['passed'] and (job.get('sample') or t['projected_bytes']<=source_budget(job)*.9)]
         result={'trials':trials,'threshold':threshold,'cache_key':key}
         if qualified:
@@ -170,12 +175,14 @@ def prepare(engine, job, log):
             raise ReviewRequired('미리보기 구간의 화질 기준을 충족하지 못했습니다. 원본을 유지하거나 수동 모드에서 비교하세요.')
         else:
             result.update(action='copy',reason='화질 기준과 절감률을 동시에 충족하지 못해 원본 스트림 유지')
-            preserve(engine,job,result['reason'])
+            job['smart'].update(result)
+            try:preserve(engine,job,result['reason'])
+            except ReviewRequired:
+                job['smart'].update(action='review',reason='모든 자동 후보가 화질 또는 10% 절감 기준 미달이며 편집/병합 구성상 원본 복사도 불가합니다.')
+                raise
         job['smart'].update(result)
         with engine.lock:
             cache[key]=copy.deepcopy(result);engine.save_smart_cache()
-    finally:
-        shutil.rmtree(directory,ignore_errors=True)
 
 
 def guard_result(engine,job,part,log):
@@ -200,14 +207,13 @@ def guard_result(engine,job,part,log):
 def execute_hybrid(engine, job, part, log):
     """Keep compact H.264 packets, encode only large siblings with the same codec family."""
     encoder={'hevc_videotoolbox':'h264_videotoolbox','hevc_nvenc':'h264_nvenc','hevc_qsv':'h264_qsv','libx265':'libx264'}[job['encoder']]
-    directory=Path(job['output']).parent/('.hybrid-'+job['id']);directory.mkdir(exist_ok=True)
-    encoded=[];reports=[];owned=[]
-    try:
+    encoded=[];reports=[]
+    with workspace(job,log) as directory:
         for i,row in enumerate(job['sources']):
             engine.progress.update(stage=f'혼합 병합: 파일 {i+1}/{len(job["sources"])}',percent=0)
             if compact(row):
                 encoded.append(row);reports.append(dict(path=row['path'],action='copy',source_bytes=row['size'],result_bytes=row['size'],reason='이미 작은 파일 · 원본 스트림 유지'));continue
-            clip=directory/(str(i)+'.mkv');owned.append(clip);clip.unlink(missing_ok=True)
+            clip=directory/(str(i)+'.mkv')
             sub=dict(job,id=job['id']+'h'+str(i),encoder=encoder,sources=[row],sample=None,duration=row['duration'],output=str(clip),normalization=None,expected=None,_hybrid_part=True)
             sub.pop('smart',None);sub.pop('smart_rate',None)
             analysis_started=time.monotonic()
@@ -223,9 +229,6 @@ def execute_hybrid(engine, job, part, log):
         if all(r['action']=='copy' for r in reports):job['smart'].update(action='copy',reason='큰 부분도 화질·절감 기준을 동시에 충족하지 못해 모든 원본 스트림 유지')
         merge=dict(job,sources=encoded)
         engine.run_process([engine.ffmpeg,'-hide_banner','-nostdin','-n','-v','warning',*engine.input_args(merge),'-map','0','-c','copy','-progress','pipe:1','-nostats','-f','matroska',str(part)],log,job['duration'])
-    finally:
-        for clip in owned:clip.unlink(missing_ok=True)
-        directory.rmdir()
 
 
 def public(info):

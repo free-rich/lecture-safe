@@ -18,6 +18,25 @@ class AutomationTests(unittest.TestCase):
         return self.s.library.save(name='강의 A',files=files,merge=len(files)>1,approved=True,**kw)
     def managed(self,g,**kw):
         return self.s.create(group_ids=[g['id']],output=str(self.folder/'converted'),**kw)
+    def test_missing_edit_targets_have_actionable_errors(self):
+        before=copy.deepcopy(self.s.data)
+        for action in ('update','run','remove'):
+            with self.assertRaisesRegex(ValueError,'새로고침'):
+                self.s.action(action,'deleted')
+        with self.assertRaisesRegex(ValueError,'다시 선택'):
+            self.s.library.find('deleted')
+        self.assertEqual(self.s.data,before)
+
+    def test_group_edit_supersedes_unqueued_tail_review_only(self):
+        a=self.file('a.mkv');b=self.file('b.mkv');g=self.group([a,b]);s=self.managed(g)
+        candidate=dict(id='tail',library_id=g['id'],files=g['files'],status='tail_review')
+        queued=dict(id='queued',library_id=g['id'],files=g['files'],status='queued',jobs=['existing'])
+        live=self.s.find(s['id']);live['groups']=[candidate,queued]
+        self.s.library.save(gid=g['id'],files=[b,a],merge=True,approved=True)
+        self.assertEqual(candidate['status'],'superseded')
+        self.assertEqual(queued['status'],'queued')
+        self.assertEqual(queued['jobs'],['existing'])
+
     def test_cross_date_saved_group_has_one_approval_and_keeps_order(self):
         a=self.file('2026-01-01.mkv');b=self.file('2026-02-02.mkv');g=self.group([b,a],normalize=True,options={'encoder':'libx265','crf':26})
         s=self.managed(g,run_now=True,auto_start=True);self.s.tick()

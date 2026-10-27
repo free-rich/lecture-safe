@@ -5,9 +5,14 @@
   #define OutputDir "..\dist\installer"
 #endif
 [Setup]
+#ifdef SmokeInstall
+AppId=LectureSafeIsolatedSmoke
+Uninstallable=no
+#else
 AppId={{0AD8B75C-3DB5-46D8-97C4-D431228305A2}
+#endif
 AppName=Lecture Safe
-AppVersion=0.7.0
+AppVersion=0.7.1
 DefaultDirName={localappdata}\LS
 DefaultGroupName=Lecture Safe
 PrivilegesRequired=lowest
@@ -22,15 +27,21 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=no
 RestartApplications=no
+#ifdef SmokeInstall
+AppMutex=Local\LectureSafeIsolatedSmoke
+#else
 AppMutex=Local\LectureSafeDesktop
+#endif
 UsePreviousAppDir=no
 DisableProgramGroupPage=yes
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 [Icons]
+#ifndef SmokeInstall
 Name: "{group}\Lecture Safe"; Filename: "{app}\Lecture Safe.exe"
 Name: "{autodesktop}\Lecture Safe"; Filename: "{app}\Lecture Safe.exe"
 Name: "{group}\Lecture Safe Background"; Filename: "{app}\Lecture Safe.exe"; Parameters: "--background"
+#endif
 [Code]
 function NextButtonClick(CurPageID: Integer): Boolean;
 begin

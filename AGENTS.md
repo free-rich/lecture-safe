@@ -26,4 +26,5 @@ Read README.md and DEVELOPMENT.md before editing. These rules apply to all contr
 - Run the relevant existing tests. For engine changes run the Python suite with working FFmpeg/ffprobe; for selection logic run the Node test; inspect dashboard changes in a browser when available.
 - Keep tests deterministic, short and isolated. Distinguish synthetic tests from real recordings, and actual hardware measurements from untested Windows hardware support.
 - Summarize behavior changed, validation and limitations. Update README.md/DEVELOPMENT.md when usage or architecture changes.
-- Use a task branch for later changes and small descriptive commits. Do not push unrelated changes or publish private artifacts.
+- Use origin/main as the shared Mac/Windows integration baseline. Use a task branch for later changes and small descriptive commits. Do not push unrelated changes or publish private artifacts.
+- After completing work and the relevant validation, commit the task's changes and push the task branch to origin without waiting for another request. Report the branch, commit and push result. Never include recordings, runtime state, tokens, logs, screenshots or private artifacts. If validation or push is blocked, report the reason and preserve the work; never force-push unless explicitly requested.

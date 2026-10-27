@@ -1,0 +1,26 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const elements=new Map(),calls=[];
+const $=id=>{if(!elements.has(id))elements.set(id,{value:'',checked:false,textContent:'',disabled:false,scrollIntoView(){}});return elements.get(id)};
+const group={id:'g',name:'강의',files:[{path:'/input/a.mkv'},{path:'/input/b.mkv'}],options:{encoder:'libx265',strategy:'manual',crf:26},merge:true,approved:true};
+const context={URLSearchParams,location:{search:""},$,state:{catalog:[],jobs:[],scheduling:{library:[group],schedules:[],paused:false}},structuredClone,console,order:[],scheduleFiles:[],cutSettings:new Map(),scheduleDrafts:new Map(),encoderReady:()=>false,cutsFor:()=>({}),esc:String,configureCodec(){},updateMode(){},scheduleModeChanged(){},scheduleFilesText(){},async poll(){},async api(path,data){calls.push([path,data]);if(path==='/schedules/group-save')return group;return {id:'saved'}},confirm:()=>true};
+vm.createContext(context);vm.runInContext(fs.readFileSync('automation-ui.js','utf8'),context);
+const run=code=>vm.runInContext(code,context);
+(async()=>{
+  $('output').value='/output';$('scheduleMode').value='manual';
+  run("libraryChosen.add('g')");context.automationPlan();
+  assert.match($('schedulePlan').textContent,/아직 저장\/실행하지 않았습니다/);assert.equal(calls.length,0);
+  assert.equal(await context.saveSchedule(true),true);assert.equal(calls[0][0],'/schedules/save');assert.deepEqual([...calls[0][1].group_ids],['g']);
+  calls.length=0;run("editingSchedule='deleted'");
+  assert.equal(await context.saveSchedule(true),false);assert.equal(calls.length,0);assert.match($('scheduleNotice').textContent,/삭제/);assert.equal($('output').value,'/output');
+  context.state.scheduling.active='preparing';assert.equal(await context.saveSchedule(true),false);assert.match($('scheduleNotice').textContent,/준비 중/);assert.equal(calls.length,0);context.state.scheduling.active=null;
+  run("editingSchedule='deleted'");context.renderAutomation();assert.equal(run('editingSchedule'),null);assert.match($('scheduleNotice').textContent,/새 스케줄/);
+  context.automationEditSchedule('deleted');assert.match($('scheduleNotice').textContent,/다시 선택/);
+  context.automationEditGroup('g');$('groupKind').value='merge';$('groupApproved').checked=true;
+  context.scheduleFiles=['/unrelated.mkv'];$('scheduleFolders').value='/unrelated';
+  await context.automationSaveGroup(true);
+  assert.equal(calls[0][0],'/schedules/group-save');assert.equal(calls[1][0],'/schedules/save');assert.deepEqual([...calls[1][1].group_ids],['g']);assert.equal(calls[1][1].files.length,0);assert.equal(calls[1][1].folders.length,0);
+  calls.length=0;context.state.scheduling.schedules=[{id:'linked',name:'연결',group_ids:['g']}];
+  await context.automationSaveGroup(true);assert.deepEqual(calls.map(c=>c[0]),['/schedules/group-save','/schedules/run']);assert.equal(calls[1][1].sid,'linked');
+  calls.length=0;context.state.scheduling.paused=true;await context.automationSaveGroup(true);assert.equal(calls.length,1);assert.match($('groupNotice').textContent,/전체 자동화 재개/);
+  console.log('PASS: preview, missing/deleted editor, busy preparation, saved group settings, scoped create, linked apply and paused guidance');
+})().catch(e=>{console.error(e);process.exitCode=1});

@@ -68,7 +68,9 @@ class Scheduler:
         return copy.deepcopy(self.view)
 
     def find(self, sid):
-        return next(s for s in self.data['schedules'] if s['id'] == sid)
+        item=next((s for s in self.data['schedules'] if s['id']==sid),None)
+        if item is None:raise ValueError('스케줄이 삭제되었거나 없습니다. 목록을 새로고침한 뒤 대상을 다시 선택하거나 새로 저장하세요.')
+        return item
 
     def create(self, name='', folders=None, files=None, output='', options=None, mode='manual', at=None, auto_start=False, settle_seconds=120, custom_merge=False, group_ids=None, grouping='date', normalize=False, tail_policy='off', preserve_tree=True, run_now=False):
         if mode not in ('manual', 'once', 'watch'): raise ValueError('예약 유형을 선택하세요.')
@@ -128,7 +130,7 @@ class Scheduler:
                     keep={k:s[k] for k in ('id','created','groups','observed')}
                     s.update(fresh);s.update(keep)
                     for g in s['groups']:
-                        if g['status'] in ('review','approved','failed'):g.update(status='superseded',error='스케줄 수정됨 · 다음 준비에서 새 설정 사용')
+                        if g['status'] in ('review','approved','failed','tail_review'):g.update(status='superseded',error='스케줄 수정됨 · 다음 준비에서 새 설정 사용')
                     s['message']='설정 수정됨 · 등록된 작업은 그대로 유지'
                 elif action == 'approve-tail':
                     g=next(g for g in s['groups'] if g['id']==data['group'])
