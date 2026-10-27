@@ -110,7 +110,7 @@ class MaintenanceHTTP(unittest.TestCase):
                 req=urllib.request.Request(base+path,data=json.dumps(data).encode(),headers=headers)
                 return urllib.request.urlopen(req,timeout=10)
             try:
-                for path in ('/reset','/clear-completed'):
+                for path in ('/reset','/clear-completed','/schedules/new-work'):
                     for kwargs in ({'token':'wrong'},{'origin':'https://untrusted.example'}):
                         with self.assertRaises(urllib.error.HTTPError) as error:request(path,{'confirmed':True},**kwargs)
                         self.assertEqual(error.exception.code,403)
@@ -124,6 +124,9 @@ class MaintenanceHTTP(unittest.TestCase):
                 with self.assertRaises(urllib.error.HTTPError) as error:request('/reset',{})
                 self.assertEqual(error.exception.code,400)
                 error.exception.close()
+                with self.assertRaises(urllib.error.HTTPError) as error:request('/schedules/new-work',{})
+                self.assertEqual(error.exception.code,400);error.exception.close()
+                with request('/schedules/new-work',{'confirmed':True}) as response:self.assertEqual(json.load(response)['cancelled'],0)
                 with request('/reset',{'confirmed':True}) as response:self.assertTrue(json.load(response)['reset'])
                 with request('/clear-completed',{}) as response:self.assertEqual(json.load(response)['removed'],0)
             finally:context['server'].shutdown();thread.join(20)

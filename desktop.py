@@ -148,7 +148,7 @@ def main():
             if not info['maintenance_controls']:raise RuntimeError('History controls missing')
             info['continuous_queue_controls']=window.evaluate_js("!!(document.getElementById('queueAutomatic')&&document.getElementById('queueParallel')&&typeof stopQueueJob==='function'&&typeof resumeQueueJob==='function')")
             if not info['continuous_queue_controls']:raise RuntimeError('Queue controls missing')
-            info['schedule_feedback_controls']=window.evaluate_js("(()=>{automationPlan();return !!document.getElementById('applyGroup')&&document.getElementById('schedulePlan').textContent.includes('아직 저장/실행하지 않았습니다')})()")
+            info['schedule_feedback_controls']=window.evaluate_js("(()=>{automationPlan();return !!document.getElementById('applyGroup')&&!!document.getElementById('newScheduleWork')&&typeof automationStartNewWork==='function'&&document.getElementById('schedulePlan').textContent.includes('아직 저장/실행하지 않았습니다')})()")
             if not info['schedule_feedback_controls']:raise RuntimeError('Schedule feedback controls missing')
             if sys.platform=='win32' and 'clr' in sys.modules:raise RuntimeError('Unexpected CLR dependency')
             info.update(platform=sys.platform,frozen=bool(getattr(sys,'frozen',False)),renderer='qt' if sys.platform=='win32' else 'cocoa',clr_loaded='clr' in sys.modules)

@@ -134,3 +134,13 @@ Integrated Windows `codex/schedule-feedback-mac-sync` (`3ae5a67`, already includ
 Added exclusive copy/hash publication when hard links are unavailable, including Windows unsupported-filesystem error mappings. The complete synthetic suite passed 197 tests in 119.714 seconds with two Windows-only tests skipped on Mac. The final publication/retirement module's 12 tests passed: hard-link and fallback success, existing-target preservation, cancellation, hash failure, cleanup-warning behavior, Windows error mapping, verified reference replacement, original-input exclusion, root containment and change detection. A separate real ExFAT SSD test used only a unique temporary folder and a two-second synthetic video: engine conversion, duration/streams/full decode, direct ExFAT publication, input SHA-256 preservation and .partial removal all passed. No Windows physical-device run was performed for this change.
 
 Legacy Mac delivery retirement is separately user-authorized operational work; its file manifests, paths, logs, hashes and reclaimed-byte reports remain outside Git. It replaces only freshly hash-matched redundant staging media with reference links so a running older application can still open its delivered results. Inputs, SSD destination videos and active encoders are preserved. New native builds must be created to use direct ExFAT publication; existing running encoders are not restarted for deployment.
+
+
+## 2026-10-27 — Fresh schedule workspace
+
+- Python/FFmpeg regression suite: 204 tests in 165.182 s, OK, 2 Windows-only filesystem checks skipped on Mac.
+- Four Node test scripts passed, including new-work confirmation cancellation, server rejection preserving drafts, successful input clearing and codec/output preservation.
+- Six isolated scheduler tests cover confirmation, busy/preparation rejection, active/manual/history/media preservation, restart without old claim recovery, new claim recovery and same-file fresh scheduling.
+- HTTP coverage includes token/Origin rejection and explicit confirmation on /schedules/new-work.
+- Source and frozen Mac Cocoa smoke passed: new control/function present, native bridge loaded, responsive close and backend shutdown. New ZIP passed strict deep codesign verification after extraction; bundled manual includes usage instructions.
+- No reset, app replacement or worker interruption was performed on production state. Windows binary build and physical Windows execution were not repeated on this Mac.

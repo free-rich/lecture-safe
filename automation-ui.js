@@ -38,3 +38,21 @@ automationNew();
 
 // Keep action failures at the scheduling controls with a concrete next step.
 scheduleAction=async function(action,sid,extra={}){try{await api('/schedules/'+action,{sid,...extra});$('scheduleNotice').textContent=action==='run'?'준비를 요청했습니다. 카드의 승인 필요·이전 등록 제외·대기열 상태를 확인하세요.':action==='pause'?(extra.paused?'전체 자동화를 일시정지했습니다.':'전체 자동화를 재개했습니다. 실행할 카드의 준비 / 실행을 누르세요.'):'스케줄 설정을 반영했습니다. 이미 등록된 작업은 유지합니다.';await poll();return true}catch(e){$('scheduleNotice').textContent=e.message||'요청 대상이 삭제되었거나 변경됐습니다. 목록을 새로고침한 뒤 스케줄을 다시 선택하세요.';return false}};
+
+// Schedule-only fresh workspace; the separate full-app reset remains available.
+async function automationStartNewWork(){
+ if(!confirm('이전 스케줄과 자동화 그룹을 모두 비우고 새 작업을 작성할까요?\n미시작 스케줄 작업은 취소합니다. 실행 중 작업·수동 대기열·완료 이력·원본·결과 영상은 유지합니다.\n코덱·출력 폴더 설정은 유지합니다.'))return;
+ const button=$('newScheduleWork');button.disabled=true;let cleared=false;
+ try{
+  const result=await api('/schedules/new-work',{confirmed:true});cleared=true;
+  libraryChosen.clear();groupPicked.clear();groupSplitPicked.clear();scheduleDrafts.clear();tailDrafts.clear();cutSettings.clear();
+  if(typeof selected!=='undefined')selected.clear();order=[];scheduleFiles=[];editingSchedule=null;automationKey='';groupCatalogKey='';
+  $('scheduleFolders').value='';$('scheduleName').value='';$('scheduleAt').value='';$('scheduleMode').value='manual';
+  $('scheduleCustomMerge').checked=false;$('scheduleAuto').checked=true;$('scheduleGrouping').value='date';$('scheduleTail').value='off';$('scheduleTree').checked=true;
+  $('normalize').checked=false;$('groupFilter').value='';scheduleFilesText();scheduleModeChanged();automationNew();automationCancelEdit();
+  await poll();renderGroupBrowser();
+  $('scheduleNotice').textContent=`새 작업 준비 완료 · 이전 스케줄 ${result.schedules}개·그룹 ${result.groups}개 정리, 미시작 작업 ${result.cancelled}개 취소. 새 폴더/파일 또는 그룹을 선택하고 저장하세요.`;
+  $('scheduleName').focus();$('schedulePanel').scrollIntoView({block:'start'});
+ }catch(e){$('scheduleNotice').textContent=(cleared?'스케줄 정리는 완료했습니다. 화면을 새로고침하세요. ':'')+(e.message||'새 작업 준비 실패');}
+ finally{button.disabled=false;}
+}

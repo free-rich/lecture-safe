@@ -47,8 +47,9 @@ class Scheduler:
         self.thread = None
         self.tail_active=False
         # A persisted enqueue claim is recovered from the queue before doing any work.
+        ignored=set(self.data.get('ignored_job_ids',[]))
         for job in engine.jobs:
-            if job['status']=='cancelled':continue
+            if job['status']=='cancelled' or job['id'] in ignored:continue
             for fingerprint in job.get('schedule_origin', {}).get('files', []):
                 self.data['ledger'][key(fingerprint)] = {'job_id':job['id'],'file':fingerprint}
         if self.data["paused"]:self.pause_requested.set()
@@ -109,6 +110,7 @@ class Scheduler:
             return copy.deepcopy(s)
 
     def action(self, action, sid=None, **data):
+        if action=='new-work':return self.new_work(confirmed=data.get('confirmed'))
         if self.active and action!='pause':raise ValueError('스케줄 준비 중입니다. 완료 후 수정하세요. 실행 중인 영상은 유지합니다.')
         if action == "pause":
             if data.get("paused") is True:
@@ -179,6 +181,30 @@ class Scheduler:
                 else: raise ValueError('알 수 없는 스케줄 작업')
             self.save()
             return {'ok': True}
+
+    def new_work(self,confirmed=False):
+        """Clear schedule workspace, never media, active workers or manual jobs."""
+        if confirmed is not True:raise ValueError('이전 스케줄·자동화 그룹을 비우고 새 작업을 시작할지 확인하세요.')
+        if not self.busy.acquire(blocking=False):raise ValueError('분석 또는 스케줄 준비가 끝난 뒤 새 작업을 시작하세요. 입력은 유지됩니다.')
+        try:
+            with self.lock,self.engine.lock:
+                if self.active:raise ValueError('스케줄 준비 중입니다. 완료 후 새 작업을 시작하세요.')
+                counts={'schedules':len(self.data['schedules']),'groups':len(self.data.get('library',[])),'cancelled':0}
+                ignored=set(self.data.get('ignored_job_ids',[]))
+                for job in self.engine.jobs:
+                    if not job.get('schedule_origin'):continue
+                    ignored.add(job['id'])
+                    if job['status']=='pending':
+                        job.update(status='cancelled',error='새 스케줄 작업 시작으로 미시작 작업 취소 · 영상 파일은 보존')
+                        counts['cancelled']+=1
+                # Keep origins for history/delivery observers, but do not recover
+                # old claims after restart and hide files in a fresh schedule.
+                self.data={'version':1,'paused':False,'schedules':[],'library':[],'ledger':{},'ignored_job_ids':sorted(ignored)}
+                self.pause_requested.clear()
+                if hasattr(self.engine,'save'):self.engine.save()
+                self.save()
+                return dict(ok=True,**counts)
+        finally:self.busy.release()
 
     def cancel_pending(self,sid=None,library_id=None):
         """Cancel unstarted snapshots only. Active and completed media/jobs remain untouched."""
