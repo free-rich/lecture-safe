@@ -666,6 +666,15 @@ class Engine:
             self.save(); self.report()
             return {'removed':len(removed)}
 
+    def clear_completed(self):
+        """Forget only finished queue rows; keep media and deduplication history."""
+        with self.lock:
+            removed=[j for j in self.jobs if j['status']=='done']
+            self.completed.capture(self.jobs)
+            self.jobs=[j for j in self.jobs if j['status']!='done']
+            self.save();self.report()
+            return {'removed':len(removed)}
+
     def report(self):
         with self.lock:
             path = self.root/'results.csv'; tmp=self.root/'results.csv.tmp'

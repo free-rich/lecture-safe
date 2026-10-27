@@ -39,6 +39,7 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
                 return self.send({},404)
             if path=='/file-picker.js':return self.send(Path(__file__).with_name('file-picker.js').read_bytes(),mime='application/javascript; charset=utf-8')
             if path=='/automation-ui.js':return self.send(Path(__file__).with_name('automation-ui.js').read_bytes(),mime='application/javascript; charset=utf-8')
+            if path=='/maintenance-ui.js':return self.send(Path(__file__).with_name('maintenance-ui.js').read_bytes(),mime='application/javascript; charset=utf-8')
             if path=='/state':
                 snapshot=engine.snapshot();snapshot['scheduling']=scheduler.snapshot();return self.send(snapshot)
             if path=='/schedules': return self.send(scheduler.snapshot())
@@ -82,6 +83,10 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
                     finally: busy.release()
                     return self.send({'ok':True})
                 if path=='/catalog-remove':return self.send(engine.remove_catalog(data.get('paths')))
+                if path=='/clear-completed':return self.send(engine.clear_completed())
+                if path=='/reset':
+                    from maintenance import reset_application
+                    return self.send(reset_application(engine,scheduler,verifier,busy,confirmed=data.get('confirmed')))
                 if path=='/remove': return self.send(engine.remove(jid=data.get('id'),pending_only=data.get('pending_only') is True))
                 if path=='/retry': engine.retry(data['id']); return self.send({'ok':True})
                 if path=='/enqueue':

@@ -12,7 +12,7 @@ Uninstallable=no
 AppId={{0AD8B75C-3DB5-46D8-97C4-D431228305A2}
 #endif
 AppName=Lecture Safe
-AppVersion=0.6.7
+AppVersion=0.6.8
 DefaultDirName={localappdata}\LS
 DefaultGroupName=Lecture Safe
 PrivilegesRequired=lowest

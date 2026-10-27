@@ -144,6 +144,8 @@ def main():
             if not info['name_input_buttons']:raise RuntimeError('Name template insertion buttons failed')
             info['catalog_controls']=window.evaluate_js("!!(document.getElementById('excludeCompleted')&&document.getElementById('removeCatalog')&&typeof removeCatalogSelection==='function')")
             if not info['catalog_controls']:raise RuntimeError('Catalog controls missing')
+            info['maintenance_controls']=window.evaluate_js("!!(document.getElementById('clearCompleted')&&document.getElementById('freshStart'))")
+            if not info['maintenance_controls']:raise RuntimeError('History controls missing')
             if sys.platform=='win32' and 'clr' in sys.modules:raise RuntimeError('Unexpected CLR dependency')
             info.update(platform=sys.platform,frozen=bool(getattr(sys,'frozen',False)),renderer='qt' if sys.platform=='win32' else 'cocoa',clr_loaded='clr' in sys.modules)
             (state/'gui-smoke-test.json').write_text(json.dumps(info,indent=2),encoding='utf-8')

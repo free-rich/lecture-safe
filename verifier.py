@@ -19,6 +19,9 @@ class Verifier:
         req=urllib.request.Request(self.main_url+'/state',headers={'X-Token':self.token})
         with urllib.request.urlopen(req,timeout=10) as r: return json.load(r)['jobs']
     def enqueue(self,jid=None,all_done=False):
+        # Keep the main-queue snapshot and insertion together across a reset.
+        with self.lock:return self._enqueue(jid,all_done)
+    def _enqueue(self,jid=None,all_done=False):
         jobs=[j for j in self.jobs() if j['status']=='done' and (all_done or j['id']==jid)]
         if not jobs: raise ValueError('검증 완료된 결과 작업을 찾을 수 없습니다.')
         with self.lock:

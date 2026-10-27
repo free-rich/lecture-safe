@@ -21,6 +21,7 @@ if sys.platform=='win32':
 else:command+=['--exclude-module','PySide6']
 if sys.platform=='darwin':command+=['--osx-bundle-identifier','io.lecturesafe.desktop','--target-arch',platform.machine()]
 command+=[str(root/'desktop.py')]
+command+=['--add-data',str(root/'maintenance-ui.js')+os.pathsep+'.']
 build_env=dict(os.environ,PYINSTALLER_CONFIG_DIR=str(a.work/'cache'))
 if sys.platform=='win32':
     # Foreign Poppler/Conda ICU DLLs on PATH can shadow Windows' system ICU,
