@@ -144,3 +144,10 @@ Legacy Mac delivery retirement is separately user-authorized operational work; i
 - HTTP coverage includes token/Origin rejection and explicit confirmation on /schedules/new-work.
 - Source and frozen Mac Cocoa smoke passed: new control/function present, native bridge loaded, responsive close and backend shutdown. New ZIP passed strict deep codesign verification after extraction; bundled manual includes usage instructions.
 - No reset, app replacement or worker interruption was performed on production state. Windows binary build and physical Windows execution were not repeated on this Mac.
+
+
+## Windows installer from commit 83c1178 — 2026-10-28
+
+Built the committed main source in a fresh PyInstaller cache/work directory. This includes direct exFAT publication and the confirmed new schedule workspace. Python 3.12/bundled FFmpeg synthetic suite: 204 tests in 262.752 seconds, OK with 5 Mac-only migration tests skipped. Automation/maintenance UI and selection/name Node tests passed. Bundled source assets, smart policy version 5 and the publication module were verified. Frozen and isolated installed API/Qt smoke tests passed, including the new-work button, continuous queue and maintenance controls, responsive close and backend shutdown. All 4,103 installed files matched the package hashes. The smoke installer used identical payload files with compression disabled; the delivered installer retains the repository's normal compression settings.
+
+Delivery: `dist/installer-83c1178/LS-Setup.exe`, with SHA256.txt and BUILD-INFO.json. SHA-256: `cb81251b696d95aac673bdf8e46a3bc2d1fd856d33295bad7793698d6f852b8e`. Installer application version remains 0.7.1 as committed; the artifact directory and manifest identify source commit 83c1178. No production app restart, history reset or media mutation was performed. exFAT tests simulate unsupported hard links; these tests do not claim a physical Windows exFAT hardware measurement.
