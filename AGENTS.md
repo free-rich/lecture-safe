@@ -19,6 +19,7 @@ Read README.md and DEVELOPMENT.md before editing. These rules apply to all contr
 - Separate independent encoding, normalized merge and additional recheck state. Do not reuse one subprocess/stop event across encoding and rechecks.
 - Preserve previous queues and optional-key compatibility when changing the job schema.
 - Merge remains opt-in and ordered by the user. Normalization is separately explicit; do not silently drop audio/subtitle/attachment tracks.
+- 병합 그룹은 달력 날짜만으로 나누지 않습니다. 사용자가 같은 강의라고 지정한 파일은 날짜가 달라도 지정 순서대로 하나의 병합 그룹에 포함합니다. 자동 후보를 판단할 때는 같은 강의/폴더 맥락, 파일명에 기록된 시작 일시, 앞 파일의 실제 원본 재생시간과 다음 파일의 시작 일시를 함께 확인합니다. 원본 재생시간으로 계산한 종료 시각에서 자정을 넘어 다음 파일이 이어지면 같은 강의의 병합 후보로 취급합니다. 끝부분 자르기 후 길이로 녹화 연속성을 계산하지 않습니다. 날짜가 같다는 이유만으로 합치거나 날짜가 다르다는 이유만으로 분리하지 않습니다. 예: 2026-05-09 23:40 시작 + 40분 → 2026-05-10 00:20 시작은 연속 후보입니다. 하루 이상 간격이나 시각 불일치만으로 연속성을 확정하지 말고, 사용자 지정 그룹·확인 가능한 강의 연속성 근거를 따릅니다. 기존 병합 승인·형식 통일 승인과 진행/등록된 작업 보존 규칙은 유지합니다.
 - Final publication must not overwrite existing files. Keep the filesystem limitations documented.
 - Show user-facing messages in clear Korean. Explain individual compression versus merge compression and show output counts before enqueueing.
 
