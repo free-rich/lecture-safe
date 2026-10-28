@@ -212,3 +212,8 @@ retire_staging_copy is an explicit migration helper for a legacy Mac app plus an
 ## Schedule fresh workspace
 
 POST /schedules/new-work requires confirmed=true and the existing authenticated loopback checks. It acquires the preparation and engine locks, clears schedule/library/ledger state, cancels only pending schedule-origin jobs, and preserves active workers, manual jobs, history and media. Persisted ignored_job_ids prevent old queue origins from restoring cleared claims on restart; new job claims still recover normally. The dashboard clears drafts only after API success and retains codec/output settings. Never exercise this action against production state for testing.
+
+
+## Illustrated mixed schedule guide
+
+The manual chapter mixed-schedule demonstrates one individual source and two explicitly approved merge sources from the same folder, two saved groups and one group-only schedule. The 10–18 mixed PNG assets are user-requested documentation screenshots of disposable synthetic media, with no personal recording paths or session URLs. Keep Markdown image paths relative to docs/ and HTML image paths relative to the root manual. Group-file rows wrap buttons and reserve a readable filename width on narrow windows; no scheduling behavior changes. Validate the real isolated UI flow produces exactly one schedule and two full-decode-verified outputs, and inspect both the new images and bundled /manual rendering. Do not run resets on production to demonstrate this guide.
