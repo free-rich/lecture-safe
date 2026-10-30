@@ -22,6 +22,16 @@ class CqProfile(unittest.TestCase):
         self.assertEqual(old[old.index('-b:v')+1],'2500k');self.assertNotIn('-cq',old)
         self.assertEqual(SPECS['hevc_cq_nvenc']['extension'],'mkv')
 
+    def test_videotoolbox_quality_profile(self):
+        opts=settings('hevc_quality_videotoolbox');self.assertEqual(opts['crf'],60)
+        args=video_options(dict(opts,encoder='hevc_quality_videotoolbox'))
+        self.assertEqual(args[args.index('-c:v')+1],'hevc_videotoolbox');self.assertEqual(args[args.index('-q:v')+1],'60')
+        self.assertEqual(args[args.index('-allow_sw')+1],'0');self.assertNotIn('-b:v',args)
+        self.assertEqual(settings('hevc_quality_videotoolbox',crf=90)['crf'],90)
+        with self.assertRaises(ValueError):settings('hevc_quality_videotoolbox',crf=0)
+        with self.assertRaises(ValueError):settings('hevc_cq_nvenc',crf=60)
+        spec=SPECS['hevc_quality_videotoolbox'];self.assertEqual((spec['platform'],spec['max_size'],spec['hwaccel']),('darwin',(1920,1080),'videotoolbox'))
+
     def test_fit_size(self):
         self.assertEqual(fit_size(2560,1440,(1920,1080)),[1920,1080])
         self.assertEqual(fit_size(3840,2160,(1920,1080)),[1920,1080])
@@ -57,6 +67,16 @@ class CqEngine(unittest.TestCase):
         small=self.e.enqueue([str(self.small)],self.out,encoder='hevc_cq_nvenc')
         self.assertNotIn('scale_to',small);self.assertNotIn('-vf',self.e.command(small,self.out/'y.partial'))
         self.assertEqual(self.e.estimate_bytes(job),max(64*1024**2,int(self.big.stat().st_size*1.25)))
+
+    def test_videotoolbox_command_on_mac(self):
+        with patch('engine.sys.platform','darwin'):
+            job=self.e.enqueue([str(self.big)],self.out,encoder='hevc_quality_videotoolbox')
+        cmd=self.e.command(job,self.out/'v.partial')
+        self.assertEqual(cmd[cmd.index('-hwaccel')+1],'videotoolbox');self.assertEqual(cmd[cmd.index('-vf')+1],'scale=1920:1080:flags=lanczos')
+        self.assertEqual(cmd[cmd.index('-q:v')+1],'60')
+        with patch('engine.sys.platform','win32'):
+            with self.assertRaisesRegex(ValueError,'Mac'):
+                self.e.enqueue([str(self.big)],self.out,encoder='hevc_quality_videotoolbox')
 
     def test_mixed_resolution_merge_rejected(self):
         with self.assertRaisesRegex(ValueError,'해상도가 다른'):

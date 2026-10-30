@@ -4,7 +4,7 @@
 
 ## 추가 인계: NVENC 화질(CQ) · 1080p 제한
 
-2026-10-30, `feature/nvenc-cq-1080p`: 수동 설정에 `hevc_cq_nvenc`(NVENC HEVC, VBR CQ 32, p5)를 추가했습니다. 1920x1080보다 큰 원본은 비율 유지 축소, CUDA 디코딩 우선(실패 시 CPU), 공간 예약 1.25배입니다. 기존 `hevc_nvenc` 비트레이트 작업과 스마트 모드는 바뀌지 않습니다. 검증: Linux FFmpeg 합성 영상으로 전체 Python 209개(Windows 전용 2개 건너뜀)·Node 4개 통과. 실제 GTX 1660 SUPER에서 이 프로필의 본 작업은 아직 실행하지 않았습니다. 사용자의 별도 수동 시험(5분 조각, `-cq 32`)에서는 원본 대비 21~43%(1440p 25%) 크기였습니다.
+2026-10-30, `feature/nvenc-cq-1080p`: 수동 설정에 `hevc_cq_nvenc`(NVENC HEVC, VBR CQ 32, p5)를 추가했습니다. 1920x1080보다 큰 원본은 비율 유지 축소, CUDA 디코딩 우선(실패 시 CPU), 공간 예약 1.25배입니다. 기존 `hevc_nvenc` 비트레이트 작업과 스마트 모드는 바뀌지 않습니다. 검증: Linux FFmpeg 합성 영상으로 전체 Python 209개(최초 커밋 기준)(Windows 전용 2개 건너뜀)·Node 4개 통과. 실제 GTX 1660 SUPER에서 이 프로필의 본 작업은 아직 실행하지 않았습니다. Mac용 `hevc_quality_videotoolbox`(VideoToolbox `-q:v`, 기본 60, 1080p 제한, VideoToolbox 디코딩)도 같은 브랜치에 추가했습니다. 실제 M4 Mac에서의 화질·속도는 아직 측정하지 않았으며 q:v 기본값은 보정 전 시작값입니다. 검증 수치는 전체 211개(Windows 전용 2개 건너뜀)로 갱신됐습니다. 사용자의 별도 수동 시험(5분 조각, `-cq 32`)에서는 원본 대비 21~43%(1440p 25%) 크기였습니다.
 
 ## 추가 인계: 스케줄 새 작업
 

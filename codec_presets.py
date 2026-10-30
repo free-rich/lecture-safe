@@ -21,6 +21,9 @@ for api,label in [('nvenc','NVIDIA NVENC'),('qsv','Intel QSV'),('amf','AMD AMF')
 # Quality-targeted NVENC HEVC (VBR CQ, b:v 0) for lecture archives. A separate key keeps
 # existing hevc_nvenc bitrate jobs unchanged. Larger than 1080p sources are fitted into
 # 1920x1080 (1080x1920 for portrait) and decoding uses CUDA when available, falling back to CPU.
+# Apple Silicon counterpart: VideoToolbox HEVC constant quality (-q:v 1-100, higher is better),
+# hardware only, VideoToolbox decode, same 1080p ceiling. Calibrate q:v with a short preview.
+SPECS['hevc_quality_videotoolbox']=entry('Apple VT HEVC 화질(q:v) · 1080p 이하','hevc','vtq',crf=60,platform='darwin',ffmpeg='hevc_videotoolbox',max_size=(1920,1080),hwaccel='videotoolbox')
 SPECS['hevc_cq_nvenc']=entry('NVIDIA NVENC HEVC 화질(CQ) · 1080p 이하','hevc','cq',crf=32,preset='p5',platform='win32',ffmpeg='hevc_nvenc',max_size=(1920,1080),hwaccel='cuda')
 
 def fit_size(width,height,max_size):
@@ -39,7 +42,7 @@ def settings(encoder,bitrate=None,crf=None,preset=None,prores_profile=2):
     s=spec(encoder);bitrate=s['bitrate'] if bitrate is None else int(bitrate);crf=s['crf'] if crf is None else int(crf)
     preset=s['preset'] if preset is None else str(preset);prores_profile=int(prores_profile)
     if not 100<=bitrate<=100000:raise ValueError('비트레이트는 100–100000 kbps입니다.')
-    if not 0<=crf<=(63 if s['codec']=='av1' else 51):raise ValueError('코덱의 화질 값 범위를 확인하세요.')
+    if not ((1<=crf<=100) if s['kind']=='vtq' else 0<=crf<=(63 if s['codec']=='av1' else 51)):raise ValueError('코덱의 화질 값 범위를 확인하세요.')
     if not 0<=prores_profile<=5:raise ValueError('ProRes 프로파일 범위를 확인하세요.')
     allowed=(('ultrafast','superfast','veryfast','faster','fast','medium','slow','slower','veryslow') if encoder in ('libx264','libx265') else tuple(str(i) for i in range(9)) if encoder=='libaom-av1' else tuple(str(i) for i in range(14)) if encoder=='libsvtav1' else tuple('p'+str(i) for i in range(1,8)) if encoder.endswith('_nvenc') else ('veryfast','faster','fast','medium','slow','slower','veryslow') if encoder.endswith('_qsv') else ('speed','balanced','quality') if encoder.endswith('_amf') else ('',))
     if preset not in allowed:raise ValueError('선택한 인코더에서 지원하지 않는 속도 설정입니다.')
@@ -54,6 +57,7 @@ def video_options(job):
         args+=options(job)
     elif s['kind']=='prores':args+=['-profile:v',str(p)]
     elif s['kind']=='cq':args+=['-rc','vbr','-cq',str(job['crf']),'-b:v','0']
+    elif s['kind']=='vtq':args+=['-q:v',str(job['crf'])]
     elif s['kind']=='crf':
         args+=['-crf',str(job['crf'])]
         if encoder=='libx265':args+=['-preset',preset,'-x265-params','log-level=error:pools=4']

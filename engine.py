@@ -478,7 +478,7 @@ class Engine(QueueRuntime):
             fps=float(Fraction(video.get('avg_frame_rate') or video['r_frame_rate']))
             rate=[45,102,147,220,330,500][j.get('prores_profile',2)]*1e6*video['width']*video['height']/(1920*1080)*fps/30
             return factor*max(64*1024**2,int(j['duration']*(rate+10000000)/8*1.5))
-        if selected['kind']=='cq': return factor*max(64*1024**2,int(sum(r['size'] for r in j['sources']) * (j['duration']/sum(r['duration'] for r in j['sources'])) * 1.25))
+        if selected['kind'] in ('cq','vtq'): return factor*max(64*1024**2,int(sum(r['size'] for r in j['sources']) * (j['duration']/sum(r['duration'] for r in j['sources'])) * 1.25))
         if selected['kind']=='crf': return factor*max(64*1024**2,int(sum(r['size'] for r in j['sources']) * (j['duration']/sum(r['duration'] for r in j['sources'])) * 2))
         audio = sum(float(s.get('bit_rate') or 256000) for s in j['sources'][0]['streams'] if s['codec_type']=='audio')
         return factor*max(int(j['duration']*(j['bitrate']*1000+audio)/8*1.3), int(sum(r['size'] for r in j['sources'])*j['duration']/sum(r['duration'] for r in j['sources'])*2))
