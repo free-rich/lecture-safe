@@ -3,7 +3,7 @@ from __future__ import annotations
 import csv, hashlib, json, math, os, re, shutil, subprocess, sys, threading, time, uuid
 from pathlib import Path
 from environment import environment, storage_id
-from codec_presets import SPECS, spec as codec_spec, settings as codec_settings, video_options, profiles as codec_profiles
+from codec_presets import SPECS, spec as codec_spec, settings as codec_settings, video_options, profiles as codec_profiles, fit_size
 from naming import stem_for, allocate, occupied_names
 from editing import apply_ranges, kept_duration, analyze as analyze_tail_media
 import smart_compression as smart
@@ -425,6 +425,16 @@ class Engine(QueueRuntime):
                 expected=expected or json.loads(json.dumps(rows[0]))
                 for stream in expected['streams']:
                     if stream['codec_type']=='audio':stream['codec_name']='pcm_s16le'
+            scale_to=None
+            if selected.get('max_size') and strategy=='manual':
+                sizes={(v['width'],v['height']) for r in rows for v in r['streams'] if v['codec_type']=='video'}
+                fitted={tuple(fit_size(w,h,selected['max_size']) or (w,h)) for w,h in sizes}
+                if len(fitted)>1:raise ValueError('해상도가 다른 파일은 1080p 제한 병합에서 함께 처리할 수 없습니다. 개별로 압축하세요.')
+                if fitted!=sizes:
+                    scale_to=list(next(iter(fitted)))
+                    expected=expected or json.loads(json.dumps(rows[0]))
+                    for stream in expected['streams']:
+                        if stream['codec_type']=='video':stream.update(width=scale_to[0],height=scale_to[1])
             duration = sum(kept_duration(r) for r in rows)
             if sample:
                 if len(rows)!=1: raise ValueError('미리보기는 대표 파일 한 개를 선택하세요.')
@@ -437,6 +447,7 @@ class Engine(QueueRuntime):
             j = {'id':jid,'input_root':str(inp),'sources':rows,'output':str(target),'encoder':encoder,'audio_mode':audio_mode,'bitrate':bitrate,'crf':crf,'approved':approved,'normalization':normalization,'expected':expected,'sample':sample,'duration':duration,'status':'pending','created':time.time(),'environment_id':self.environment['id'],'gpu_index':self.gpu_index(gpu_index) if encoder.endswith('_nvenc') else None,'storage_id':storage_id(output)}
             if schedule_origin is not None:j['schedule_origin']=json.loads(json.dumps(schedule_origin))
             j.update(strategy=strategy,smart_quality=smart_quality)
+            if scale_to:j['scale_to']=scale_to
             j.update(opts);j['codec']=selected['codec'];j['container']=selected['container']
             j['name_template']=name_template;j['name_index']=name_index
             j['execution_parallelism']=self.max_parallel
@@ -467,6 +478,7 @@ class Engine(QueueRuntime):
             fps=float(Fraction(video.get('avg_frame_rate') or video['r_frame_rate']))
             rate=[45,102,147,220,330,500][j.get('prores_profile',2)]*1e6*video['width']*video['height']/(1920*1080)*fps/30
             return factor*max(64*1024**2,int(j['duration']*(rate+10000000)/8*1.5))
+        if selected['kind']=='cq': return factor*max(64*1024**2,int(sum(r['size'] for r in j['sources']) * (j['duration']/sum(r['duration'] for r in j['sources'])) * 1.25))
         if selected['kind']=='crf': return factor*max(64*1024**2,int(sum(r['size'] for r in j['sources']) * (j['duration']/sum(r['duration'] for r in j['sources'])) * 2))
         audio = sum(float(s.get('bit_rate') or 256000) for s in j['sources'][0]['streams'] if s['codec_type']=='audio')
         return factor*max(int(j['duration']*(j['bitrate']*1000+audio)/8*1.3), int(sum(r['size'] for r in j['sources'])*j['duration']/sum(r['duration'] for r in j['sources'])*2))
@@ -490,6 +502,7 @@ class Engine(QueueRuntime):
     def command(self,j,part):
         cmd = [self.ffmpeg,'-hide_banner','-nostdin','-n','-loglevel','warning']
         cut=j['sources'][0] if len(j['sources'])==1 and not j['sample'] and 'trim_start' in j['sources'][0] else None
+        if codec_spec(j['encoder']).get('hwaccel') and j.get('smart',{}).get('action')!='copy':cmd += ['-hwaccel',codec_spec(j['encoder'])['hwaccel']]
         if j['sample']: cmd += ['-ss',str(j['sample'][0])]
         elif cut:cmd += ['-ss',str(cut['trim_start'])]
         cmd += self.input_args(j)
@@ -498,13 +511,15 @@ class Engine(QueueRuntime):
         if j.get('smart',{}).get('action')=='copy':
             return cmd+['-map','0','-map_metadata','0','-map_chapters','0','-c','copy','-progress','pipe:1','-nostats','-f','matroska',str(part)]
         cmd += ['-map','0:v:0' if j.get('smart_trial') else '0','-map_metadata','0','-map_chapters','-1' if j.get('smart_trial') else '0','-c','copy',*video_options(j)]
-        if j.get('smart_rate') and j.get('sample') and not j.get('_normalize_part'):cmd+=['-vf','setpts=PTS-STARTPTS','-fps_mode','passthrough']
+        scale=('scale='+str(j['scale_to'][0])+':'+str(j['scale_to'][1])+':flags=lanczos') if j.get('scale_to') else None
+        if j.get('smart_rate') and j.get('sample') and not j.get('_normalize_part'):cmd+=['-vf','setpts=PTS-STARTPTS'+(','+scale if scale else ''),'-fps_mode','passthrough'];scale=None
+        if scale and not j.get('_normalize_part'):cmd+=['-vf',scale]
         if (j['sample'] and not j.get('smart_trial')) or cut: cmd += ['-c:a','aac','-b:a','192k']
         if j.get('audio_mode') in ('mono','stereo'):
             cmd += ['-c:a','aac','-b:a','96k' if j['audio_mode']=='mono' else '192k','-ar','48000','-ac','1' if j['audio_mode']=='mono' else '2']
         if j.get('_normalize_part'):
             n=j['normalization']
-            cmd += ['-vf','setpts=PTS-STARTPTS,setsar='+n.get('sar','1/1')+',fps='+n['fps'],'-r',n['fps'],'-c:a','aac','-b:a','96k' if n['channels']==1 else '192k','-ar',str(n['sample_rate']),'-ac',str(n['channels']),'-af','aresample=async=1:first_pts=0','-color_primaries','bt709','-color_trc','bt709','-colorspace','bt709','-color_range','tv']
+            cmd += ['-vf','setpts=PTS-STARTPTS,'+(scale+',' if scale else '')+'setsar='+n.get('sar','1/1')+',fps='+n['fps'],'-r',n['fps'],'-c:a','aac','-b:a','96k' if n['channels']==1 else '192k','-ar',str(n['sample_rate']),'-ac',str(n['channels']),'-af','aresample=async=1:first_pts=0','-color_primaries','bt709','-color_trc','bt709','-colorspace','bt709','-color_range','tv']
         if codec_spec(j['encoder'])['codec']=='prores':cmd+=['-c:a','pcm_s16le']
         container=codec_spec(j['encoder'])['container']
         if container=='mov':cmd+=['-movflags','+faststart']
@@ -605,7 +620,7 @@ class Engine(QueueRuntime):
             png=self.root/(j['id']+'-'+label+'.png')
             if png.exists(): png.unlink()
             self.run_process([self.ffmpeg,'-hide_banner','-nostdin','-n','-v','error','-ss',str(seek),'-i',source,'-map','0:v:0','-frames:v','1',str(png)],log)
-        self.run_process([self.ffmpeg,'-hide_banner','-nostdin','-v','info','-ss',str(j['sample'][0]),'-i',j['sources'][0]['path'],'-i',str(part),'-filter_complex','[0:v:0]setpts=PTS-STARTPTS[a];[1:v:0]setpts=PTS-STARTPTS[b];[a][b]ssim=shortest=1','-t',str(j['duration']),'-an','-f','null','-'],log)
+        self.run_process([self.ffmpeg,'-hide_banner','-nostdin','-v','info','-ss',str(j['sample'][0]),'-i',j['sources'][0]['path'],'-i',str(part),'-filter_complex','[0:v:0]setpts=PTS-STARTPTS'+(',scale=%d:%d:flags=lanczos'%tuple(j['scale_to']) if j.get('scale_to') else '')+'[a];[1:v:0]setpts=PTS-STARTPTS[b];[a][b]ssim=shortest=1','-t',str(j['duration']),'-an','-f','null','-'],log)
         found=re.findall(r'All:([0-9.]+)',log.read_text(encoding='utf-8'))
         j['ssim']=float(found[-1]) if found else None
         j['projected_bytes']=int(part.stat().st_size/j['duration']*j['sources'][0]['duration'])

@@ -1,8 +1,8 @@
 """Encoder-specific defaults and FFmpeg options, shared by UI/queue/validation."""
 import sys
 
-def entry(label,codec,kind='bitrate',bitrate=2500,crf=26,preset='',platform='all',ffmpeg=None):
-    return dict(label=label,codec=codec,kind=kind,bitrate=bitrate,crf=crf,preset=preset,platform=platform,ffmpeg=ffmpeg,container='mov' if codec=='prores' else 'matroska',extension='mov' if codec=='prores' else 'mkv')
+def entry(label,codec,kind='bitrate',bitrate=2500,crf=26,preset='',platform='all',ffmpeg=None,max_size=None,hwaccel=None):
+    return dict(label=label,codec=codec,kind=kind,bitrate=bitrate,crf=crf,preset=preset,platform=platform,ffmpeg=ffmpeg,container='mov' if codec=='prores' else 'matroska',extension='mov' if codec=='prores' else 'mkv',max_size=max_size,hwaccel=hwaccel)
 SPECS={
  'hevc_videotoolbox':entry('Apple VT HEVC 하드웨어','hevc',platform='darwin'),
  'h264_videotoolbox':entry('Apple VT H.264 하드웨어','h264',bitrate=6000,platform='darwin'),
@@ -18,6 +18,18 @@ SPECS={
 for api,label in [('nvenc','NVIDIA NVENC'),('qsv','Intel QSV'),('amf','AMD AMF')]:
  for codec,title,rate in [('hevc','HEVC',2500),('h264','H.264',6000),('av1','AV1',2000)]:
   SPECS[codec+'_'+api]=entry(label+' '+title,codec,bitrate=rate,preset='p4' if api=='nvenc' else 'medium' if api=='qsv' else 'balanced',platform='win32')
+# Quality-targeted NVENC HEVC (VBR CQ, b:v 0) for lecture archives. A separate key keeps
+# existing hevc_nvenc bitrate jobs unchanged. Larger than 1080p sources are fitted into
+# 1920x1080 (1080x1920 for portrait) and decoding uses CUDA when available, falling back to CPU.
+SPECS['hevc_cq_nvenc']=entry('NVIDIA NVENC HEVC 화질(CQ) · 1080p 이하','hevc','cq',crf=32,preset='p5',platform='win32',ffmpeg='hevc_nvenc',max_size=(1920,1080),hwaccel='cuda')
+
+def fit_size(width,height,max_size):
+    """Even output size that fits max_size (rotated for portrait); None when no downscale is needed."""
+    if not max_size or not width or not height:return None
+    box=max_size if width>=height else (max_size[1],max_size[0])
+    ratio=min(box[0]/width,box[1]/height)
+    if ratio>=1:return None
+    return [max(2,int(round(width*ratio/2))*2),max(2,int(round(height*ratio/2))*2)]
 
 def spec(encoder):
     if encoder not in SPECS:raise ValueError('지원하지 않는 코덱/인코더입니다.')
@@ -41,6 +53,7 @@ def video_options(job):
         from smart_compression import options
         args+=options(job)
     elif s['kind']=='prores':args+=['-profile:v',str(p)]
+    elif s['kind']=='cq':args+=['-rc','vbr','-cq',str(job['crf']),'-b:v','0']
     elif s['kind']=='crf':
         args+=['-crf',str(job['crf'])]
         if encoder=='libx265':args+=['-preset',preset,'-x265-params','log-level=error:pools=4']

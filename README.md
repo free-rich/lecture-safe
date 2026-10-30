@@ -126,6 +126,8 @@ Python 실행에는 Node가 필요 없으며 Node는 선택 로직 테스트용�
 
 인코더 옆 **NVIDIA 사용 검사**를 누르면 사용자 영상 대신 생성한 프레임으로 HEVC NVENC를 시험합니다. 성공하면 **NVIDIA NVENC (HEVC)**가 선택됩니다. 먼저 실제 영상의 짧은 미리보기를 확인한 뒤 본 작업을 추가하세요. NVIDIA 그래픽 드라이버는 설치되어 있어야 하며 CUDA Toolkit이나 Python은 별도로 필요 없습니다. GTX 1050/Pascal 호환을 위해 HEVC B 프레임을 사용하지 않습니다. 검사 실패 시 상세 오류와 `nvidia-check.log`를 표시합니다. 작업 도중에는 검사를 실행하지 않습니다. 기존 대기열의 인코더 설정은 바뀌지 않습니다. 지원표: https://developer.nvidia.com/video-encode-decode-support-matrix
 
+**NVIDIA NVENC HEVC 화질(CQ) · 1080p 이하** (`hevc_cq_nvenc`)는 강의 보관용 수동 설정입니다. 목표 kbps 대신 NVENC 화질 값(CQ, 기본 32, 낮을수록 고화질)으로 압축하고, 1920x1080보다 큰 영상은 비율을 유지해 1920x1080 안으로 줄입니다(세로 영상은 1080x1920). 디코딩은 CUDA를 먼저 사용하고, 지원하지 않는 원본은 FFmpeg가 CPU 디코딩으로 처리합니다. 해상도가 다른 파일은 이 설정으로 함께 병합할 수 없으니 개별로 압축하세요. 처리 기준을 ‘수동 코덱·화질 설정’으로 두고 선택합니다. 기존 `hevc_nvenc`(목표 비트레이트) 작업은 바뀌지 않습니다.
+
 Windows 번들 FFmpeg는 GTX 1050/Pascal 호환을 위해 8.1.2로 고정합니다. 9.x 배포본으로 임의 교체하면 NVIDIA 드라이버 API 불일치가 발생할 수 있습니다.
 
 ### 예상 시간과 누적 소요 시간
