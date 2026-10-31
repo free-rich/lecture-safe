@@ -6,6 +6,10 @@
 
 2026-10-30, `feature/nvenc-cq-1080p`: 수동 설정에 `hevc_cq_nvenc`(NVENC HEVC, VBR CQ 32, p5)를 추가했습니다. 1920x1080보다 큰 원본은 비율 유지 축소, CUDA 디코딩 우선(실패 시 CPU), 공간 예약 1.25배입니다. 기존 `hevc_nvenc` 비트레이트 작업과 스마트 모드는 바뀌지 않습니다. 검증: Linux FFmpeg 합성 영상으로 전체 Python 209개(최초 커밋 기준)(Windows 전용 2개 건너뜀)·Node 4개 통과. 실제 GTX 1660 SUPER에서 이 프로필의 본 작업은 아직 실행하지 않았습니다. Mac용 `hevc_quality_videotoolbox`(VideoToolbox `-q:v`, 기본 60, 1080p 제한, VideoToolbox 디코딩)도 같은 브랜치에 추가했습니다. 실제 M4 Mac에서의 화질·속도는 아직 측정하지 않았으며 q:v 기본값은 보정 전 시작값입니다. 검증 수치는 전체 211개(Windows 전용 2개 건너뜀)로 갱신됐습니다. 사용자의 별도 수동 시험(5분 조각, `-cq 32`)에서는 원본 대비 21~43%(1440p 25%) 크기였습니다.
 
+### FFmpeg 번들과 NVIDIA 드라이버 (2026-10-31 실측)
+
+GTX 1660 SUPER · 드라이버 591.86에서 번들 Gyan **8.1.2 essentials**의 `hevc_nvenc`가 `Driver does not support the required nvenc API version. Required: 13.1 Found: 13.0` / `minimum required Nvidia driver for nvenc is 610.00`으로 실패했습니다. 같은 PC에서 WinGet Gyan **8.1 full_build**는 `hevc_nvenc -rc vbr -cq 32`가 동작했습니다. 따라서 CI 주석의 “8.1.2는 Pascal/구형 드라이버 호환” 가정은 이 환경에서 성립하지 않습니다. 로컬 빌드는 동작이 확인된 FFmpeg를 번들하고, CI 번들 버전 변경은 실제 구형 드라이버 PC에서 확인한 뒤 결정하세요.
+
 ## 추가 인계: 스케줄 새 작업
 
 2026-10-27, `feature/new-schedule-work`: 스케줄 영역 제목 바로 아래 **이전 스케줄 비우고 새 작업** 추가. 확인 후 이전 일정·후보·저장 그룹·ledger와 화면 입력/선택/자르기 초안을 비우고 pending인 스케줄 작업만 cancelled로 전환합니다. 실행 중·수동 대기열·완료 이력·미디어는 유지합니다. 기존 schedule_origin은 유지하되 ignored_job_ids로 재시작 때 이전 claim 복구만 제외합니다. 코덱과 출력 폴더는 유지합니다. 분석/준비 중에는 거절하고 입력을 보존합니다.
