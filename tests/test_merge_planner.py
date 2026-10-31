@@ -1,0 +1,124 @@
+import csv
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import Mock
+
+import plan_import
+from merge_planner import plan_merges, parse_start
+from scheduling import Scheduler, identity
+
+
+def row(name, minutes, w=1920, h=1080, folder='X:/강의'):
+    return dict(path=f'{folder}/{name}', duration=minutes * 60, width=w, height=h)
+
+
+class PlannerTests(unittest.TestCase):
+    def one(self, rows):
+        clusters = plan_merges(rows)
+        self.assertEqual(len(clusters), 1, [c['files'] for c in clusters])
+        return clusters[0]
+
+    def test_parse(self):
+        self.assertEqual(parse_start('a/2022-12-18 20-36-53.mkv')[0].hour, 20)
+        self.assertEqual(parse_start('a/no date.mp4'), (None, False))
+        self.assertFalse(parse_start('a/2022-12-18.mp4')[1])
+
+    def test_back_to_back_is_auto(self):
+        c = self.one([row('2022-12-18 20-00-00.mkv', 60), row('2022-12-18 21-02-00.mkv', 30)])
+        self.assertEqual(c['status'], 'auto'); self.assertFalse(c['midnight'])
+
+    def test_midnight_continuation(self):
+        c = self.one([row('2022-12-18 23-40-00.mkv', 40), row('2022-12-19 00-21-00.mkv', 30)])
+        self.assertEqual(c['status'], 'auto'); self.assertTrue(c['midnight'])
+
+    def test_short_break_same_day_is_auto(self):
+        c = self.one([row('2022-12-18 10-00-00.mkv', 60), row('2022-12-18 11-40-00.mkv', 30)])
+        self.assertEqual(c['status'], 'auto')
+
+    def test_long_gap_same_day_needs_review(self):
+        c = self.one([row('2022-12-18 08-00-00.mkv', 60), row('2022-12-18 20-00-00.mkv', 30)])
+        self.assertEqual(c['status'], 'review'); self.assertIn('long_gap', c['review_reasons'])
+
+    def test_overlap_needs_review(self):
+        c = self.one([row('2022-12-18 10-00-00.mkv', 60), row('2022-12-18 10-30-00.mkv', 30)])
+        self.assertEqual(c['status'], 'review'); self.assertIn('overlap', c['review_reasons'])
+
+    def test_different_days_are_separate(self):
+        self.assertEqual(len(plan_merges([row('2022-12-18 10-00-00.mkv', 60), row('2022-12-19 10-00-00.mkv', 60)])), 2)
+
+    def test_same_date_without_time_needs_review(self):
+        c = self.one([row('2022-12-18 a.mp4', 30), row('2022-12-18 b.mp4', 30)])
+        self.assertEqual(c['status'], 'review'); self.assertIn('no_time', c['review_reasons'])
+
+    def test_format_mismatch_needs_review(self):
+        c = self.one([row('2022-12-18 20-00-00.mkv', 60), row('2022-12-18 21-00-00.mkv', 30, 1280, 720)])
+        self.assertEqual(c['status'], 'review'); self.assertIn('format', c['review_reasons'])
+
+    def test_too_long_needs_review(self):
+        c = self.one([row('2022-12-18 00-00-00.mkv', 400), row('2022-12-18 06-41-00.mkv', 400)])
+        self.assertEqual(c['status'], 'review'); self.assertIn('too_long', c['review_reasons'])
+
+    def test_undated_file_is_single(self):
+        c = self.one([row('lecture.mp4', 30)])
+        self.assertEqual(c['status'], 'single'); self.assertFalse(c['merge'])
+
+    def test_chain_of_three(self):
+        c = self.one([row('2022-12-18 22-00-00.mkv', 60), row('2022-12-18 23-00-00.mkv', 60), row('2022-12-19 00-00-00.mkv', 30)])
+        self.assertEqual((c['status'], len(c['files'])), ('auto', 3))
+
+
+class FakeEngine:
+    def __init__(self, root):
+        root.mkdir(); self.root = root; self.jobs = []; self.worker = None; self.lock = threading.RLock()
+        self.output_folders = set(); self.catalog = []; self.candidates = []; self.message = ''; self.input_root = None; self.start = Mock()
+    def remember_output(self, p): self.output_folders.add(str(p))
+    def validate_output(self, out, inp):
+        if out == inp or inp.is_relative_to(out): raise ValueError('overlap')
+    def probe(self, p): return identity(p)
+
+
+class ImportTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name).resolve(); self.src = self.base/'src'; self.src.mkdir()
+        self.out = self.base/'out'/'강의A'
+        names = [('2022-12-18 23-40-00.mkv', 40), ('2022-12-19 00-21-00.mkv', 30), ('2022-12-25 10-00-00.mkv', 60),
+                 ('2022-12-25 20-00-00.mkv', 30), ('misc.mp4', 10)]
+        self.rows = []
+        for name, minutes in names:
+            (self.src/name).write_bytes(b'x')
+            self.rows.append({'배치': '1', '카테고리': '강의', '강의': '강의A', '원본경로': str(self.src/name), '길이(분)': str(minutes),
+                              '해상도': '1920x1080', '출력폴더': str(self.out)})
+        self.csv = self.base/'plan.csv'
+        with open(self.csv, 'w', encoding='utf-8-sig', newline='') as h:
+            w = csv.DictWriter(h, fieldnames=list(self.rows[0])); w.writeheader(); w.writerows(self.rows)
+
+    def test_build_summary(self):
+        plan = plan_import.build(plan_import.load_rows(self.csv))
+        s = plan['summary']
+        self.assertEqual((s['auto_merges'], s['review_merges'], s['singles'], s['midnight']), (1, 1, 1, 1))
+        view = plan_import.public(plan)
+        self.assertEqual(len(view['review']), 1)
+
+    def test_apply_approves_only_clear_merges(self):
+        sched = Scheduler(FakeEngine(self.base/'state'), threading.Lock(), clock=lambda: 2_000_000_000)
+        created = plan_import.apply(sched, plan_import.build(plan_import.load_rows(self.csv)), device='mac')
+        self.assertEqual((created['approved_merges'], created['review_merges'], created['single_files']), (1, 1, 1))
+        lib = sched.data['library']
+        merges = [g for g in lib if g['merge']]
+        self.assertEqual(sorted(g['approved'] for g in merges), [False, True])
+        self.assertTrue(all(g['options']['encoder'] == 'hevc_quality_videotoolbox' for g in lib))
+        self.assertEqual(len(created['schedules']), 1)
+
+    def test_path_map_for_mac(self):
+        self.assertEqual(plan_import.map_path('H:\\강의\\a.mkv', [('H:\\', '/Volumes/H/')]), '/Volumes/H/강의/a.mkv')
+
+    def test_bad_csv(self):
+        bad = self.base/'bad.csv'; bad.write_text('a,b\n1,2\n', encoding='utf-8')
+        with self.assertRaises(ValueError): plan_import.load_rows(bad)
+
+
+if __name__ == '__main__':
+    unittest.main()

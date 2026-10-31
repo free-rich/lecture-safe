@@ -67,6 +67,11 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
                     from local_picker import create_folder
                     return self.send(create_folder(**data))
                 if path=='/browser':webbrowser.open(url);return self.send({'ok':True})
+                if path in ('/plan/preview','/plan/import'):
+                    import plan_import
+                    plan=plan_import.build(plan_import.load_rows(data['csv']),batches=data.get('batches'),path_map=data.get('path_map'))
+                    if path=='/plan/preview':return self.send(plan_import.public(plan))
+                    return self.send(plan_import.apply(scheduler,plan,device=data.get('device','pc'),audio_mode=data.get('audio_mode','mono')))
                 if path=='/schedules/save':
                     data['options']=dict(data.get('options') or {});data['options'].setdefault('strategy','smart');data['options'].setdefault('smart_quality','text')
                     return self.send(scheduler.create(**data))
