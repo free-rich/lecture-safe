@@ -12,6 +12,8 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
     busy = threading.Lock()
     from scheduling import Scheduler
     scheduler = Scheduler(engine, busy)
+    from progress_export import Exporter
+    exporter = Exporter(engine); exporter.start()
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args): pass
         def send(self,data,status=200,mime='application/json'):
@@ -39,9 +41,12 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
                 return self.send({},404)
             if path=='/file-picker.js':return self.send(Path(__file__).with_name('file-picker.js').read_bytes(),mime='application/javascript; charset=utf-8')
             if path=='/automation-ui.js':return self.send(Path(__file__).with_name('automation-ui.js').read_bytes(),mime='application/javascript; charset=utf-8')
+            if path=='/queue-control-ui.js':return self.send(Path(__file__).with_name('queue-control-ui.js').read_bytes(),mime='application/javascript; charset=utf-8')
             if path=='/maintenance-ui.js':return self.send(Path(__file__).with_name('maintenance-ui.js').read_bytes(),mime='application/javascript; charset=utf-8')
             if path=='/state':
                 snapshot=engine.snapshot();snapshot['scheduling']=scheduler.snapshot();return self.send(snapshot)
+            if path=='/live':return self.send(Path(__file__).with_name('progress_live.html').read_bytes().replace(b'__TOKEN__',token.encode()),mime='text/html; charset=utf-8')
+            if path=='/live/status':return self.send({'devices':exporter.views(),'export':exporter.status()})
             if path=='/schedules': return self.send(scheduler.snapshot())
             if path=='/report': return self.send(engine.report().read_bytes(),mime='text/csv; charset=utf-8')
             if path.startswith('/frame/'):
@@ -92,6 +97,7 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
                 if path=='/reset':
                     from maintenance import reset_application
                     return self.send(reset_application(engine,scheduler,verifier,busy,confirmed=data.get('confirmed')))
+                if path=='/progress/config':return self.send(exporter.configure(data.get('device'),data.get('dir')))
                 if path=='/queue/pause':return self.send(engine.pause_all(data.get('mode','suspend'),data.get('reason','사용자 일시정지')))
                 if path=='/queue/resume':return self.send(engine.resume_all())
                 if path=='/queue/watch':return self.send(engine.set_watch_apps(data.get('apps',[])))

@@ -1,0 +1,35 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>압축 진행 현황</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1d2430;--mute:#667085;--line:#e3e7ee;--ok:#1a7f4b;--warn:#b54708;--bar:#3b6fd6}
+@media(prefers-color-scheme:dark){:root{--bg:#10151d;--card:#18202b;--ink:#e8ecf3;--mute:#9aa6b8;--line:#2a3445;--ok:#4cc38a;--warn:#f5a45a;--bar:#6c97f0}}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,'Apple SD Gothic Neo','Malgun Gothic',sans-serif}
+main{max-width:1000px;margin:0 auto;padding:16px}h1{font-size:20px;margin:4px 0 12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin:0 0 14px}
+.bar{height:12px;border-radius:6px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%;background:var(--bar)}
+.row{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}.mute{color:var(--mute);font-size:13px}.num{font-variant-numeric:tabular-nums}
+.tag{font-size:12px;padding:1px 8px;border-radius:10px;border:1px solid var(--line)}.hold{color:var(--warn);border-color:var(--warn)}.ok{color:var(--ok)}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left}th{color:var(--mute);font-weight:500}td.r,th.r{text-align:right}
+</style><main><h1>압축 진행 현황 <span class="mute" id="when"></span></h1><div id="all" class="card"></div><div id="devs"></div></main>
+<script>
+const token='__TOKEN__';const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const eta=s=>s==null?'계산 중':s<=0?'완료':s>=86400?Math.floor(s/86400)+'일 '+Math.round(s%86400/3600)+'시간':s>=3600?Math.floor(s/3600)+'시간 '+Math.round(s%3600/60)+'분':Math.max(1,Math.round(s/60))+'분';
+const bar=p=>`<div class="bar"><i style="width:${Math.min(100,p)}%"></i></div>`;
+function render(list){
+  const live=list.filter(d=>!d.stale);let T=0,D=0;list.forEach(d=>{T+=d.totals.hours_total;D+=d.totals.hours_done});
+  const p=T?D/T*100:0;
+  $('all').innerHTML=`<div class="row"><b>전체 (${list.length}대)</b><span class="num">${D.toFixed(1)} / ${T.toFixed(1)} 시간 · ${p.toFixed(1)}%</span></div>${bar(p)}<div class="mute">장비별 예상 남은 시간 중 가장 긴 쪽이 전체 종료 시점입니다.</div>`;
+  $('devs').innerHTML=list.map(d=>{const t=d.totals,h=d.hold||{};
+    const state=d.stale?'<span class="tag hold">응답 없음</span>':h.on?`<span class="tag hold">일시정지${h.reason?' · '+esc(h.reason):''}</span>`:t.counts.encoding||t.counts.validating?'<span class="tag ok">진행 중</span>':'<span class="tag">대기</span>';
+    const act=(d.active||[]).map(a=>`<tr><td>${esc(a.name)}</td><td>${a.status==='validating'?'검증':'변환'}</td><td class="r num">${a.percent}%</td><td class="r num">${esc(a.speed)}</td></tr>`).join('');
+    const fol=(d.folders||[]).filter(f=>f.done_jobs<f.jobs).slice(0,30).map(f=>`<tr><td>${esc(f.folder)}</td><td class="r num">${f.done_jobs}/${f.jobs}</td><td class="r num">${f.hours}h</td><td style="width:30%">${bar(f.percent)}</td></tr>`).join('');
+    return `<div class="card"><div class="row"><b>${esc(d.device)} <span class="mute">${esc(d.host)}</span></b>${state}</div>
+    <div class="row mute"><span class="num">${t.hours_done} / ${t.hours_total} 시간 (${t.percent}%)</span><span>남은 시간 ${eta(t.eta_seconds)}${t.speed_x?' · '+t.speed_x+'배속':''}</span></div>${bar(t.percent)}
+    <div class="mute">완료 ${t.counts.done||0} · 진행 ${(t.counts.encoding||0)+(t.counts.validating||0)} · 대기 ${t.counts.pending||0} · 실패 ${t.counts.failed||0}</div>
+    ${act?`<table><tr><th>지금 처리 중</th><th>단계</th><th class="r">진행</th><th class="r">속도</th></tr>${act}</table>`:''}
+    ${fol?`<details><summary class="mute">남은 폴더 ${(d.folders||[]).filter(f=>f.done_jobs<f.jobs).length}개</summary><table><tr><th>폴더</th><th class="r">작업</th><th class="r">시간</th><th>진행</th></tr>${fol}</table></details>`:''}</div>`}).join('')||'<div class="card mute">아직 진행률 파일이 없습니다. 각 컴퓨터에서 공유 폴더를 지정하세요.</div>';
+  $('when').textContent=new Date().toLocaleTimeString('ko-KR');
+}
+async function tick(){try{const r=await fetch('/live/status',{headers:{'X-Token':token}});render((await r.json()).devices||[])}catch(e){$('when').textContent='연결 끊김'}}
+tick();setInterval(tick,5000);
+</script></html>
