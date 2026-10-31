@@ -22,8 +22,8 @@ for api,label in [('nvenc','NVIDIA NVENC'),('qsv','Intel QSV'),('amf','AMD AMF')
 # existing hevc_nvenc bitrate jobs unchanged. Larger than 1080p sources are fitted into
 # 1920x1080 (1080x1920 for portrait) and decoding uses CUDA when available, falling back to CPU.
 # Apple Silicon counterpart: VideoToolbox HEVC constant quality (-q:v 1-100, higher is better),
-# hardware only, VideoToolbox decode, same 1080p ceiling. Calibrate q:v with a short preview.
-SPECS['hevc_quality_videotoolbox']=entry('Apple VT HEVC 화질(q:v) · 1080p 이하','hevc','vtq',crf=60,platform='darwin',ffmpeg='hevc_videotoolbox',max_size=(1920,1080),hwaccel='videotoolbox')
+# hardware only, VideoToolbox decode, same 1080p ceiling. Default 55 chosen from M4 5-minute previews (50:36.7, 55:39.8, 60:46.1 MiB).
+SPECS['hevc_quality_videotoolbox']=entry('Apple VT HEVC 화질(q:v) · 1080p 이하','hevc','vtq',crf=55,platform='darwin',ffmpeg='hevc_videotoolbox',max_size=(1920,1080),hwaccel='videotoolbox')
 SPECS['hevc_cq_nvenc']=entry('NVIDIA NVENC HEVC 화질(CQ) · 1080p 이하','hevc','cq',crf=32,preset='p5',platform='win32',ffmpeg='hevc_nvenc',max_size=(1920,1080),hwaccel='cuda')
 
 def fit_size(width,height,max_size):

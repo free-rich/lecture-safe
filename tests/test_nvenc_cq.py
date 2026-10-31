@@ -23,9 +23,9 @@ class CqProfile(unittest.TestCase):
         self.assertEqual(SPECS['hevc_cq_nvenc']['extension'],'mkv')
 
     def test_videotoolbox_quality_profile(self):
-        opts=settings('hevc_quality_videotoolbox');self.assertEqual(opts['crf'],60)
+        opts=settings('hevc_quality_videotoolbox');self.assertEqual(opts['crf'],55)
         args=video_options(dict(opts,encoder='hevc_quality_videotoolbox'))
-        self.assertEqual(args[args.index('-c:v')+1],'hevc_videotoolbox');self.assertEqual(args[args.index('-q:v')+1],'60')
+        self.assertEqual(args[args.index('-c:v')+1],'hevc_videotoolbox');self.assertEqual(args[args.index('-q:v')+1],'55')
         self.assertEqual(args[args.index('-allow_sw')+1],'0');self.assertNotIn('-b:v',args)
         self.assertEqual(settings('hevc_quality_videotoolbox',crf=90)['crf'],90)
         with self.assertRaises(ValueError):settings('hevc_quality_videotoolbox',crf=0)
@@ -73,7 +73,7 @@ class CqEngine(unittest.TestCase):
             job=self.e.enqueue([str(self.big)],self.out,encoder='hevc_quality_videotoolbox')
         cmd=self.e.command(job,self.out/'v.partial')
         self.assertEqual(cmd[cmd.index('-hwaccel')+1],'videotoolbox');self.assertEqual(cmd[cmd.index('-vf')+1],'scale=1920:1080:flags=lanczos')
-        self.assertEqual(cmd[cmd.index('-q:v')+1],'60')
+        self.assertEqual(cmd[cmd.index('-q:v')+1],'55')
         with patch('engine.sys.platform','win32'):
             with self.assertRaisesRegex(ValueError,'Mac'):
                 self.e.enqueue([str(self.big)],self.out,encoder='hevc_quality_videotoolbox')
