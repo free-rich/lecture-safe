@@ -92,6 +92,9 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
                 if path=='/reset':
                     from maintenance import reset_application
                     return self.send(reset_application(engine,scheduler,verifier,busy,confirmed=data.get('confirmed')))
+                if path=='/queue/pause':return self.send(engine.pause_all(data.get('mode','suspend'),data.get('reason','사용자 일시정지')))
+                if path=='/queue/resume':return self.send(engine.resume_all())
+                if path=='/queue/watch':return self.send(engine.set_watch_apps(data.get('apps',[])))
                 if path=='/queue-settings':return self.send(engine.configure_queue(**data))
                 if path=='/stop-job':engine.halt_job(data['id']);return self.send({'ok':True})
                 if path=='/resume-job':engine.resume_job(data['id']);return self.send({'ok':True})
@@ -143,6 +146,7 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
     if __import__('os').name!='nt':connection.chmod(0o600)
     # Resume only pending jobs; interrupted/user-paused jobs require explicit user action.
     if engine.queue_automatic:engine.configure_queue(automatic=True)
+    if engine.watch_apps:engine.set_watch_apps(engine.watch_apps)
     scheduler.start()
     if ready: ready(url,server,verifier)
     if browser: webbrowser.open(url)

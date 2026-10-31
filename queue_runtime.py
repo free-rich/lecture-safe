@@ -14,17 +14,17 @@ def value(name):
 class QueueRuntime:
     stop=value('stop');proc=value('proc');progress=value('progress');_clock=value('_clock')
     def _init_runtime(self):
-        self._local=threading.local();self._active={};self._dispatch_running=False;self._run_ids=set()
+        self._local=threading.local();self._frozen=False;self._watcher=None;self._active={};self._dispatch_running=False;self._run_ids=set()
         self._default_context=self._context(None)
     @staticmethod
     def _context(jid):return SimpleNamespace(id=jid,stop=threading.Event(),proc=None,progress={},_clock=None,job=None,thread=None,mixed=False)
     def _load_queue_settings(self):
         self.queue_db=self.root/'queue-settings.json'
         data=json.loads(self.queue_db.read_text(encoding='utf-8')) if self.queue_db.exists() else {}
-        self.queue_automatic=data.get('automatic') is True;self.queue_paused=data.get('paused') is True;self.max_parallel=2 if data.get('parallel')==2 else 1
+        self.queue_automatic=data.get('automatic') is True;self.queue_paused=data.get('paused') is True;self.hold=data.get('hold') is True;self.hold_mode=data.get('hold_mode') if data.get('hold_mode') in ('suspend','after_file') else 'suspend';self.hold_reason=data.get('hold_reason') if isinstance(data.get('hold_reason'),str) else '';self.watch_apps=[a.lower() for a in data.get('watch_apps',[]) if isinstance(a,str)][:10] if isinstance(data.get('watch_apps'),list) else [];self.max_parallel=2 if data.get('parallel')==2 else 1
     def _save_queue_settings(self):
         from engine import atomic_json
-        atomic_json(self.queue_db,{'automatic':self.queue_automatic,'parallel':self.max_parallel,'paused':self.queue_paused})
+        atomic_json(self.queue_db,{'automatic':self.queue_automatic,'parallel':self.max_parallel,'paused':self.queue_paused,'hold':self.hold,'hold_mode':self.hold_mode,'hold_reason':self.hold_reason,'watch_apps':self.watch_apps})
     def configure_queue(self,automatic=None,parallel=None):
         if automatic is not None and not isinstance(automatic,bool):raise ValueError('자동 처리 설정을 확인하세요.')
         if parallel is not None and (type(parallel) is not int or parallel not in (1,2)):raise ValueError('동시 작업 수는 1 또는 2입니다.')
@@ -45,7 +45,46 @@ class QueueRuntime:
             return self.queue_status()
     def allow_schedule_start(self):
         with self.lock:self.queue_paused=False;self._save_queue_settings()
-    def queue_status(self):return {'automatic':self.queue_automatic,'parallel':self.max_parallel,'active':list(self._active)}
+    def queue_status(self):return {'automatic':self.queue_automatic,'parallel':self.max_parallel,'active':list(self._active),'hold':self.hold,'hold_mode':self.hold_mode,'hold_reason':self.hold_reason,'frozen':bool(self._frozen),'watch_apps':list(self.watch_apps)}
+    def _procs(self):return [c.proc for c in list(self._active.values()) if c.proc and c.proc.poll() is None]
+    def pause_all(self,mode='suspend',reason='사용자 일시정지'):
+        """Whole-queue pause. suspend: freeze running encoders now. after_file: let the current files finish, start nothing new."""
+        if mode not in ('suspend','after_file'):raise ValueError('일시정지 방식은 suspend 또는 after_file입니다.')
+        from suspend import suspend_process
+        with self.lock:
+            self.hold=True;self.hold_mode=mode;self.hold_reason=str(reason)[:80];self._save_queue_settings()
+            if mode=='suspend':
+                self._frozen=True
+                for p in self._procs():suspend_process(p.pid)
+            return self.queue_status()
+    def resume_all(self):
+        from suspend import resume_process
+        with self.lock:
+            self.hold=False;self.hold_reason='';self._frozen=False;self._save_queue_settings()
+            for p in self._procs():resume_process(p.pid)
+            if self.queue_automatic or self._run_ids:self._ensure_dispatch()
+            return self.queue_status()
+    def set_watch_apps(self,apps):
+        if not isinstance(apps,list) or len(apps)>10 or any(not isinstance(a,str) or not 0<len(a.strip())<80 for a in apps):raise ValueError('감시할 프로그램 이름 목록을 확인하세요.')
+        with self.lock:
+            self.watch_apps=[a.strip().lower() for a in apps];self._save_queue_settings()
+            if self.watch_apps and not (self._watcher and self._watcher.is_alive()):
+                self._watcher=threading.Thread(target=self._watch,daemon=True,name='queue-watch');self._watcher.start()
+            return self.queue_status()
+    def _watch(self,lister=None,interval=5):
+        """Pause while a listed program (for example OBS) runs; resume only pauses this watcher made."""
+        from suspend import running_names
+        lister=lister or running_names;mine=False
+        while True:
+            with self.lock:apps=list(self.watch_apps)
+            if not apps:return
+            found=sorted(a for a in apps if a in lister())
+            if found and not self.hold:
+                self.pause_all('suspend','녹화 프로그램 실행 중: '+found[0]);mine=True
+            elif not found and mine and self.hold:
+                self.resume_all();mine=False
+            elif not found:mine=False
+            threading.Event().wait(interval)
     def _ensure_dispatch(self):
         # Caller holds Engine.lock. Idle dispatchers exit so scans/schedules remain usable.
         if self._dispatch_running:return
@@ -69,7 +108,7 @@ class QueueRuntime:
         while True:
             with self.lock:
                 allowed=None if self.queue_automatic else self._run_ids
-                if not self._default_context.stop.is_set():
+                if not self._default_context.stop.is_set() and not self.hold:
                     for j in self.jobs:
                         if len(self._active)>=self.max_parallel:break
                         if j['status']!='pending' or j.get('user_paused') or j['id'] in self._active or (allowed is not None and j['id'] not in allowed):continue

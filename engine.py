@@ -567,6 +567,8 @@ class Engine(QueueRuntime):
                 if self.stop.is_set(): raise Stopped()
                 p = subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=err,text=True,encoding='utf-8',errors='replace',**process_options())
                 self.proc = p
+                if getattr(self,'_frozen',False):
+                    from suspend import suspend_process; suspend_process(p.pid)
             values = {};process_started=time.monotonic();checkpoint=process_started
             try:
                 for line in p.stdout:
@@ -595,6 +597,8 @@ class Engine(QueueRuntime):
     @staticmethod
     def terminate(p):
         if p.poll() is not None: return
+        from suspend import resume_process
+        resume_process(p.pid)  # a frozen process cannot handle SIGTERM until continued
         p.terminate()
         try: p.wait(timeout=5)
         except subprocess.TimeoutExpired: p.kill(); p.wait()
