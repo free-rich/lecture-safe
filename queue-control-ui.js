@@ -48,7 +48,7 @@ function drawPlan(){const q=($('qcFilter')?$('qcFilter').value:'').trim().toLowe
 $('qcPreview').onclick=()=>run(async()=>{const r=await post('/plan/preview',planBody());const s=r.summary;
  planRows=[...r.review.map((x)=>Object.assign(x,{checked:false})),...r.auto.map((x)=>Object.assign(x,{checked:true}))];
  $('qcImport').disabled=false;
- $('qcPlanOut').innerHTML=`<div>파일 ${s.files}개 → 결과 ${s.outputs}개 · 자동 병합 ${s.auto_merges}건(자정 넘김 ${s.midnight}) · <b>확인 필요 ${s.review_merges}건</b> · 개별 ${s.singles}건</div>
+ $('qcPlanOut').innerHTML=`<div>파일 ${s.files}개 → 결과 ${s.outputs}개 · 자동 병합 ${s.auto_merges}건(자정 넘김 ${s.midnight}) · <b>확인 필요 ${s.review_merges}건</b> · 개별 ${s.singles}건 · 변환 없이 복사 ${s.low_copy||0}건</div>
  <div style="margin:6px 0">날짜가 같아도 합치면 안 되는 것은 체크를 해제하세요. 확인 필요 항목은 체크해야 병합합니다. <span id="qcCount"></span></div>
  <input id="qcFilter" placeholder="강의·파일 이름으로 찾기" style="width:50%"> <button id="qcAllOff">보이는 항목 모두 해제</button> <button id="qcAllOn">보이는 항목 모두 체크</button>
  <div style="max-height:420px;overflow:auto;margin-top:6px"><table style="width:100%"><tr><th>병합</th><th>강의</th><th>파일</th><th>이유</th></tr><tbody id="qcRows"></tbody></table></div>`;

@@ -14,6 +14,7 @@ import unicodedata
 from collections import OrderedDict
 from pathlib import Path
 
+import pathfit
 from merge_planner import plan_merges
 
 DEVICE_OPTIONS = {
@@ -53,16 +54,23 @@ def fit_unicode(path):
     holds composed (NFC) text, so the same file appears missing. Only an existing alternative
     replaces the path; unknown or not-yet-created paths are returned unchanged.
     """
-    try:
-        if os.path.exists(path):
-            return path
-        for form in ('NFD', 'NFC'):
-            alt = unicodedata.normalize(form, path)
-            if alt != path and os.path.exists(alt):
-                return alt
-    except (OSError, ValueError):
-        pass
-    return path
+    fitted = str(pathfit.fit_existing(path))
+    return fitted if fitted != str(Path(path)) else path
+
+
+# Sources at or below this video bitrate (kbit/s, 1920x1080 at 30 fps, scaled by pixel count) are not
+# re-encoded: a quality-targeted encode would make them larger, as the first real test showed
+# (two 1 Mbit/s files grew by 17%). They are copied, or merged without re-encoding.
+LOW_BITRATE_KBPS_1080P = 1300
+COPY_ENCODER = {'pc': 'hevc_nvenc', 'mac': 'hevc_videotoolbox'}
+
+
+def is_low_bitrate(size_bytes, seconds, width, height):
+    """True when the file is already small. Unknown size or duration is never treated as small."""
+    if not size_bytes or not seconds or seconds <= 0:
+        return False
+    limit = max(350, min(1600, LOW_BITRATE_KBPS_1080P * (width or 1920) * (height or 1080) / (1920 * 1080)))
+    return size_bytes * 8 / seconds / 1000 <= limit
 
 
 def _size(text):
@@ -89,15 +97,24 @@ def build(rows, batches=None, path_map=None, config=None):
     clusters = []
     for (batch, out), group in by_lecture.items():
         items = []
+        low_of = {}
         for row in group['rows']:
             width, height = _size(row['해상도'])
             try:
                 minutes = float(row['길이(분)'] or 0)
             except ValueError:
                 minutes = 0.0
-            items.append(dict(path=(fit_unicode if path_map else str)(map_path(row['원본경로'], path_map)), duration=minutes * 60, width=width, height=height))
+            source = (fit_unicode if path_map else str)(map_path(row['원본경로'], path_map))
+            try:
+                size = float(row.get('크기MB') or 0) * 1048576
+            except ValueError:
+                size = 0.0
+            low_of[source] = is_low_bitrate(size, minutes * 60, width, height)
+            items.append(dict(path=source, duration=minutes * 60, width=width, height=height))
         for c in plan_merges(items, config):
-            clusters.append(dict(c, batch=batch, category=group['category'], lecture=group['lecture'], output=out))
+            file_low = {f: low_of.get(f, False) for f in c['files']}
+            clusters.append(dict(c, batch=batch, category=group['category'], lecture=group['lecture'], output=out,
+                                 file_low=file_low, low=bool(file_low) and all(file_low.values())))
     return {'clusters': clusters, 'summary': summarize(clusters)}
 
 
@@ -114,6 +131,7 @@ def decide(plan, decisions):
         if choice == 'split' and c['merge']:
             for path in c['files']:
                 clusters.append(dict(c, key=c['key'] + ':' + str(abs(hash(path)) % 10**6), files=[path], merge=False, status='single', reasons=[],
+                                     file_low={path: c.get('file_low', {}).get(path, False)}, low=c.get('file_low', {}).get(path, False),
                                      review_reasons=[], text='사용자가 병합 해제', gaps_min=[], midnight=False))
             continue
         if choice == 'merge' and c['status'] == 'review':
@@ -128,14 +146,16 @@ def summarize(clusters):
                 review_merges=sum(1 for c in clusters if c['status'] == 'review'),
                 singles=sum(1 for c in clusters if c['status'] == 'single'),
                 midnight=sum(1 for c in clusters if c['midnight']),
-                merged_files=sum(len(c['files']) for c in clusters if c['merge']))
+                merged_files=sum(len(c['files']) for c in clusters if c['merge']),
+                low_copy=sum(1 for c in clusters if c.get('low')))
 
 
 def public(plan, limit=3000):
     """JSON friendly view for the browser; review items first."""
     def row(c):
         return dict(key=c['key'], batch=c['batch'], category=c['category'], lecture=c['lecture'], status=c['status'], files=len(c['files']),
-                    names=[Path(p.replace('\\', '/')).name for p in c['files']][:8], text=c['text'], hours=c['hours'],
+                    names=[Path(p.replace('\\', '/')).name for p in c['files']][:8], hours=c['hours'], low=c.get('low', False),
+                    text=(c['text'] + (' · 이미 작은 파일: 재인코딩 없이 복사' if c.get('low') else '')).strip(' ·'),
                     start=c['start'].isoformat(sep=' ', timespec='minutes') if c['start'] else None,
                     end=c['end'].isoformat(sep=' ', timespec='minutes') if c['end'] else None, midnight=c['midnight'])
     review = [row(c) for c in plan['clusters'] if c['status'] == 'review']
@@ -148,31 +168,34 @@ def apply(scheduler, plan, device='pc', audio_mode='mono', options=None):
     if device not in DEVICE_OPTIONS:
         raise ValueError('장비는 pc 또는 mac으로 지정하세요.')
     opts = dict(DEVICE_OPTIONS[device], audio_mode=audio_mode, **(options or {}))
+    copy_opts = dict(encoder=COPY_ENCODER[device], strategy='copy', audio_mode='preserve')   # keeps original streams
     per_batch = OrderedDict()
     singles = OrderedDict()
     for c in plan['clusters']:
         if c['status'] == 'single':
-            singles.setdefault((c['batch'], c['output']), []).append(c)
+            singles.setdefault((c['batch'], c['output'], bool(c.get('low'))), []).append(c)
         else:
             per_batch.setdefault(c['batch'], []).append(('merge', c))
-    for (batch, out), items in singles.items():
-        per_batch.setdefault(batch, []).append(('single', (out, items)))
-    created = dict(schedules=[], groups=0, approved_merges=0, review_merges=0, single_files=0)
+    for (batch, out, low), items in singles.items():
+        per_batch.setdefault(batch, []).append(('single', (out, items, low)))
+    created = dict(schedules=[], groups=0, approved_merges=0, review_merges=0, single_files=0, copied_groups=0)
     for batch in sorted(per_batch):
         ids, outputs = [], []
         for kind, payload in per_batch[batch]:
             if kind == 'merge':
                 c = payload
                 label = c['start'].strftime('%Y-%m-%d') if c['start'] else 'merge'
-                group = scheduler.library.save(name=f"{c['lecture']} · {label} 병합 {len(c['files'])}개", files=c['files'], merge=True,
-                                               approved=c['status'] == 'auto', options=opts, output=c['output'])
+                group = scheduler.library.save(name=f"{c['lecture']} · {label} 병합 {len(c['files'])}개" + (' · 복사' if c.get('low') else ''), files=c['files'], merge=True,
+                                               approved=c['status'] == 'auto', options=copy_opts if c.get('low') else opts, output=c['output'])
+                created['copied_groups'] += 1 if c.get('low') else 0
                 created['approved_merges' if c['status'] == 'auto' else 'review_merges'] += 1
                 outputs.append(c['output'])
             else:
-                out, items = payload
+                out, items, low = payload
                 files = [p for item in items for p in item['files']]
-                group = scheduler.library.save(name=f"{items[0]['lecture']} · 개별 {len(files)}개", files=files, merge=False,
-                                               approved=False, options=opts, output=out)
+                group = scheduler.library.save(name=f"{items[0]['lecture']} · 개별 {len(files)}개" + (' · 복사' if low else ''), files=files, merge=False,
+                                               approved=False, options=copy_opts if low else opts, output=out)
+                created['copied_groups'] += 1 if low else 0
                 created['single_files'] += len(files)
                 outputs.append(out)
             ids.append(group['id'])

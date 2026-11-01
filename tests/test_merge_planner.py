@@ -130,6 +130,34 @@ class ImportTests(unittest.TestCase):
         self.assertTrue(os.path.exists(fitted))
         self.assertEqual(plan_import.fit_unicode('/no/such/한글.mkv'), '/no/such/한글.mkv')   # unknown stays unchanged
 
+    def test_low_bitrate_helper(self):
+        self.assertTrue(plan_import.is_low_bitrate(20 * 1048576, 300, 1920, 1080))     # ~560 kbit/s
+        self.assertFalse(plan_import.is_low_bitrate(500 * 1048576, 600, 1920, 1080))   # ~7 Mbit/s
+        self.assertFalse(plan_import.is_low_bitrate(20 * 1048576, 0, 1920, 1080))      # unknown duration
+        self.assertFalse(plan_import.is_low_bitrate(0, 300, 1920, 1080))               # unknown size
+
+    def test_low_bitrate_groups_are_copied_not_encoded(self):
+        files = {}
+        for folder, name in (('a', 'small.mp4'), ('b', 'big.mp4')):
+            (self.base/folder).mkdir(exist_ok=True)
+            files[name] = self.base/folder/name
+            files[name].write_bytes(b'x')
+
+        def csv_row(name, mb, minutes, out):
+            return {'배치': '1', '카테고리': 'c', '강의': 'a', '원본경로': str(files[name]), '크기MB': mb, '길이(분)': minutes,
+                    '해상도': '1920x1080', '출력폴더': str(self.base/'out'/out)}
+        plan = plan_import.build([csv_row('small.mp4', '20', '5', 'a'), csv_row('big.mp4', '500', '10', 'b')])
+        low = {Path(c['files'][0]).name: c['low'] for c in plan['clusters']}
+        self.assertEqual(low, {'small.mp4': True, 'big.mp4': False})
+        self.assertEqual(plan['summary']['low_copy'], 1)
+        sched = Scheduler(FakeEngine(self.base/'state3'), threading.Lock(), clock=lambda: 2_000_000_000)
+        created = plan_import.apply(sched, plan, device='mac')
+        self.assertEqual(created['copied_groups'], 1)
+        by_name = {Path(g['files'][0]['path'] if isinstance(g['files'][0], dict) else g['files'][0]).name: g for g in sched.data['library']}
+        self.assertEqual(by_name['small.mp4']['options'], {'encoder': 'hevc_videotoolbox', 'strategy': 'copy', 'audio_mode': 'preserve'})
+        self.assertEqual(by_name['big.mp4']['options']['encoder'], 'hevc_quality_videotoolbox')
+        self.assertEqual(by_name['big.mp4']['options']['audio_mode'], 'mono')
+
     def test_checkbox_decisions(self):
         plan = plan_import.build(plan_import.load_rows(self.csv))
         auto = next(c for c in plan['clusters'] if c['status'] == 'auto'); review = next(c for c in plan['clusters'] if c['status'] == 'review')

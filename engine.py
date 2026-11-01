@@ -8,6 +8,7 @@ from naming import stem_for, allocate, occupied_names
 from editing import apply_ranges, kept_duration, analyze as analyze_tail_media
 import smart_compression as smart
 from scratch import workspace
+import pathfit
 from publication import publish
 from queue_runtime import QueueRuntime
 import copy
@@ -441,7 +442,7 @@ class Engine(QueueRuntime):
                 start, length = map(float, sample)
                 if not all(map(math.isfinite,(start,length))) or start<0 or not 1<=length<=300 or start+length>duration: raise ValueError('미리보기 범위가 영상 길이를 벗어납니다 (1–300초).')
                 duration = length; sample = [start,length]
-            out.mkdir(parents=True, exist_ok=True)
+            out = pathfit.make_dirs(out)
             jid = uuid.uuid4().hex[:12]
             target=allocate(out,stem_for(resolved[0],name_template,name_index,'미리보기' if sample else '병합' if len(rows)>1 else '압축',selected['extension']),[Path(k['output']) for k in self.jobs],extension=selected['extension'])
             j = {'id':jid,'input_root':str(inp),'sources':rows,'output':str(target),'encoder':encoder,'audio_mode':audio_mode,'bitrate':bitrate,'crf':crf,'approved':approved,'normalization':normalization,'expected':expected,'sample':sample,'duration':duration,'status':'pending','created':time.time(),'environment_id':self.environment['id'],'gpu_index':self.gpu_index(gpu_index) if encoder.endswith('_nvenc') else None,'storage_id':storage_id(output)}
