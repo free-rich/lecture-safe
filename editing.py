@@ -19,26 +19,41 @@ def apply_ranges(rows,cuts=None,require_approval=True):
 
 def kept_duration(row):return row.get('trim_end',row['duration'])-row.get('trim_start',0)
 
-def trailing_interval(text,prefix,window):
+def trailing_interval(text,prefix,window,eof_slack=0):
     starts=re.findall(prefix+r'_start:\s*([0-9.]+)',text)
     ends=re.findall(prefix+r'_end:\s*([0-9.]+)',text)
     if not starts:return None
     start=float(starts[-1])
-    # silence end is reported at EOF as well; accept only a trailing interval.
-    if ends and float(ends[-1])>start and float(ends[-1])<window-1.5:return None
-    if prefix=='freeze' and ends and float(ends[-1])>start:return None
+    if ends and float(ends[-1])>start:
+        if prefix=='freeze':
+            # Key-frame-only scans report the freeze end at the last key frame; accept it when that is within eof_slack of the window end.
+            if not eof_slack or float(ends[-1])<window-eof_slack:return None
+        # silence end is reported at EOF as well; accept only a trailing interval.
+        elif float(ends[-1])<window-1.5:return None
     return start
 
 def analyze(ffmpeg,row,lookback,min_idle,log,stop,update,register):
+    """Scan the file tail; when a freeze/silence reaches the window start, widen the window until its real start is inside."""
+    look=float(lookback)
+    while True:
+        result=_analyze_window(ffmpeg,row,look,min_idle,log,stop,update,register)
+        offset=result['window_start']
+        touches=any(result[k] is not None and result[k]-offset<1.5 for k in ('freeze_start','silence_start'))
+        if not touches or offset<=0 or look>=row['duration']:return result
+        look=min(row['duration'],look*2)
+
+def _analyze_window(ffmpeg,row,lookback,min_idle,log,stop,update,register):
     offset=max(0,row['duration']-lookback);window=row['duration']-offset
-    modes=[('영상 정지','freeze',['-map','0:v:0','-vf',f'fps=1,scale=160:-2,freezedetect=n=-50dB:d={min_idle}','-an'])]
+    # Long windows read key frames only (a freeze is >= min_idle seconds, far longer than a GOP); short ones keep exact 1 fps sampling.
+    sparse=window>3600
+    modes=[('영상 정지','freeze',['-map','0:v:0','-vf',('' if sparse else 'fps=1,')+f'scale=160:-2,freezedetect=n=-50dB:d={min_idle}','-an'])]
     audio_count=sum(s['codec_type']=='audio' for s in row['streams'])
     for i in range(audio_count):modes.append((f'오디오 {i+1} 무음','silence'+str(i),['-map',f'0:a:{i}','-af',f'silencedetect=noise=-45dB:d={min_idle}','-vn']))
     intervals={}
     for label,prefix,filters in modes:
         if stop.is_set():raise RuntimeError('끝부분 검사 중지됨')
         stage_log=Path(str(log)+'.'+prefix)
-        command=[ffmpeg,'-hide_banner','-nostdin','-v','info','-ss',str(offset),'-i',row['path'],'-t',str(window),*filters,'-progress','pipe:1','-nostats','-f','null','-']
+        command=[ffmpeg,'-hide_banner','-nostdin','-v','info',*(['-skip_frame','nokey'] if sparse and prefix=='freeze' else []),'-ss',str(offset),'-i',row['path'],'-t',str(window),*filters,'-progress','pipe:1','-nostats','-f','null','-']
         options={'creationflags':subprocess.CREATE_NO_WINDOW} if __import__('os').name=='nt' else {}
         with stage_log.open('w',encoding='utf-8') as errors:
             proc=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=errors,text=True,encoding='utf-8',errors='replace',**options);register(proc)
@@ -54,7 +69,7 @@ def analyze(ffmpeg,row,lookback,min_idle,log,stop,update,register):
             finally:
                 if proc.poll() is None:proc.kill();proc.wait()
                 proc.stdout.close();register(None)
-        intervals[prefix]=trailing_interval(stage_log.read_text(encoding='utf-8'),'silence' if prefix.startswith('silence') else prefix,window)
+        intervals[prefix]=trailing_interval(stage_log.read_text(encoding='utf-8'),'silence' if prefix.startswith('silence') else prefix,window,30 if sparse and prefix=='freeze' else 0)
     freeze=intervals.get('freeze')
     audio_starts=[intervals.get('silence'+str(i)) for i in range(audio_count)]
     all_silent=bool(audio_starts) and all(v is not None for v in audio_starts)

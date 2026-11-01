@@ -154,6 +154,7 @@ class ImportTests(unittest.TestCase):
         created = plan_import.apply(sched, plan, device='mac')
         self.assertEqual(created['copied_groups'], 1)
         self.assertFalse(any(s['auto_start'] for s in sched.data['schedules']))
+        self.assertTrue(all(s['tail_policy']=='auto' for s in sched.data['schedules']))
         sched2 = Scheduler(FakeEngine(self.base/'state4'), threading.Lock(), clock=lambda: 2_000_000_000)
         plan_import.apply(sched2, plan, device='mac', run_now=True)
         self.assertTrue(all(s['auto_start'] and s['requested'] for s in sched2.data['schedules']))

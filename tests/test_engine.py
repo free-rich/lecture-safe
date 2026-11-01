@@ -176,6 +176,9 @@ class Safety(unittest.TestCase):
         result=self.e.analyze_tail(str(clip),lookback=30,min_idle=2)
         self.assertEqual(result['status'],'done',result);self.assertTrue(result['both'],result)
         self.assertTrue(8.5<result['suggested_end']<10.5,result)
+        short=self.e.analyze_tail(str(clip),lookback=5,min_idle=2)
+        self.assertTrue(8.5<short['suggested_end']<10.5,short)
+        self.assertLess(short['freeze_start'],5.5,short)
         self.assertEqual(hashlib.sha256(clip.read_bytes()).hexdigest(),digest)
         self.assertEqual(self.e.jobs,[])
         multi=self.area/'tail-two-audio.mkv'
@@ -186,6 +189,12 @@ class Safety(unittest.TestCase):
         self.assertFalse(result['both']);self.assertFalse(result['all_audio_silent'])
         moving=self.e.analyze_tail(str(self.a),lookback=5,min_idle=2)
         self.assertIsNone(moving['suggested_end'],moving)
+    def test_trailing_interval_accepts_keyframe_scan_end_only_near_eof(self):
+        from editing import trailing_interval
+        text='freeze_start: 100.0\nfreeze_duration: 900\nfreeze_end: 1004.9\n'
+        self.assertIsNone(trailing_interval(text,'freeze',1011.0))
+        self.assertEqual(trailing_interval(text,'freeze',1011.0,30),100.0)
+        self.assertIsNone(trailing_interval(text,'freeze',1200.0,30))
     def test_selected_nvidia_gpu_reaches_ffmpeg(self):
         j=self.e.enqueue([str(self.a)],self.out,encoder='hevc_nvenc',gpu_index=1)
         cmd=self.e.command(j,self.out/'gpu.partial')

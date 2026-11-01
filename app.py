@@ -77,7 +77,7 @@ def serve(engine, host='127.0.0.1', port=0, browser=True, ready=None):
                     plan=plan_import.build(plan_import.load_rows(data['csv']),batches=data.get('batches'),path_map=data.get('path_map'))
                     if path=='/plan/preview':return self.send(plan_import.public(plan))
                     plan=plan_import.decide(plan,data.get('decisions'))
-                    return self.send(plan_import.apply(scheduler,plan,device=data.get('device','pc'),audio_mode=data.get('audio_mode','mono'),run_now=data.get('run_now') is True))
+                    return self.send(plan_import.apply(scheduler,plan,device=data.get('device','pc'),audio_mode=data.get('audio_mode','mono'),run_now=data.get('run_now') is True,tail_policy=data.get('tail_policy','auto')))
                 if path=='/schedules/save':
                     data['options']=dict(data.get('options') or {});data['options'].setdefault('strategy','smart');data['options'].setdefault('smart_quality','text')
                     return self.send(scheduler.create(**data))

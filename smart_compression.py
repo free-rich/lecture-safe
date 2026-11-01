@@ -62,7 +62,7 @@ def can_copy(engine, job):
     # Only a prefix can be copied safely without seeking to a non-keyframe.
     # Full decoding and duration validation still gate final publication.
     edits=any('trim_start' in r for r in rows)
-    prefixes=all(r.get('trim_start',0)==0 and compact(r) for r in rows)
+    prefixes=all(r.get('trim_start',0)==0 and (job.get('strategy')=='copy' or compact(r)) for r in rows)
     return (not job.get('sample') and job.get('audio_mode','preserve')=='preserve' and (not edits or prefixes) and all(engine.signature(r)==engine.signature(rows[0]) for r in rows))
 
 

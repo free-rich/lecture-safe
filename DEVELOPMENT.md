@@ -232,3 +232,9 @@ The manual chapter mixed-schedule demonstrates one individual source and two exp
 ## Whole-queue pause and progress export
 
 `suspend.py` freezes/thaws child processes. `QueueRuntime.pause_all(mode)` sets `hold` (persisted in queue-settings.json as optional keys) and, for `suspend`, freezes every active FFmpeg; `run_process` freezes processes spawned while `_frozen`, and `Engine.terminate` thaws before SIGTERM so stop works on a frozen job. `_dispatch` starts nothing while `hold`. `set_watch_apps` starts a watcher thread (`_watch`) that pauses only when it sees a listed program and resumes only its own pause. Endpoints: `/queue/pause`, `/queue/resume`, `/queue/watch`. `progress_export.py` writes `<device>.json` to a shared folder (`/progress/config`) and `/live`, `/live/status` render all devices. Tests: `tests/test_queue_pause.py` (Linux /proc process state; Windows NtSuspendProcess and macOS need physical-device checks), `tests/test_progress_export.py`. UI: `queue-control-ui.js`.
+
+## Tail check for plan imports (freeze + silence)
+- `plan_import.apply` now creates schedules with `tail_policy='auto'` (override with `tail_policy` in `/plan/import`). Cuts are applied automatically only when video freeze and all audio tracks are silent to the end; a single signal goes to tail review.
+- `editing.analyze` widens the lookback (x2, up to the whole file) while a freeze/silence reaches the window start, so multi-hour dead tails are found. Windows over 3600 s read key frames only (`-skip_frame nokey`) and accept a freeze end within 30 s of EOF.
+- `strategy='copy'` accepts approved tail cuts (start must be 0). The cut is done inside the concat step with `outpoint`, so MP4 and MKV inputs are never mixed (mixed time bases broke concat timestamps). It may drop the last few reordered frames at a cut.
+

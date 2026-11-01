@@ -164,7 +164,7 @@ def public(plan, limit=3000):
     return dict(summary=plan['summary'], review=review[:limit], auto=auto[:limit], truncated=len(review) > limit or len(auto) > limit)
 
 
-def apply(scheduler, plan, device='pc', audio_mode='mono', options=None, run_now=False):
+def apply(scheduler, plan, device='pc', audio_mode='mono', options=None, run_now=False, tail_policy='auto'):
     """Save library groups and one manual schedule per batch. Returns what was created."""
     if device not in DEVICE_OPTIONS:
         raise ValueError('장비는 pc 또는 mac으로 지정하세요.')
@@ -203,6 +203,6 @@ def apply(scheduler, plan, device='pc', audio_mode='mono', options=None, run_now
             created['groups'] += 1
         root = os.path.commonpath([str(Path(o)) for o in outputs]) if outputs else ''
         schedule = scheduler.create(name=f'배치 {batch}', group_ids=ids, output=root, options=opts, mode='manual',
-                                    preserve_tree=False, run_now=run_now is True)
+                                    preserve_tree=False, run_now=run_now is True, tail_policy=tail_policy)
         created['schedules'].append(schedule['id'])
     return created

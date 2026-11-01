@@ -364,7 +364,7 @@ class Engine(QueueRuntime):
         with self.lock:
             if strategy not in ('manual','smart','copy') or smart_quality not in smart.TIERS:raise ValueError('압축 방식/화질 기준을 확인하세요.')
             if strategy!='manual' and encoder and encoder not in smart.SUPPORTED:raise ValueError('자동 모드는 HEVC 인코더를 선택하세요. 다른 코덱은 수동 모드를 사용하세요.')
-            if strategy=='copy' and (sample or cuts or audio_mode!='preserve'):raise ValueError('원본 스트림 유지는 전체 구간·원본 오디오에서만 지원합니다.')
+            if strategy=='copy' and (sample or audio_mode!='preserve' or any(float((c or {}).get('start',0))!=0 for c in (cuts or {}).values())):raise ValueError('원본 스트림 유지는 원본 오디오와 끝부분 자르기만 지원합니다.')
             if audio_mode not in ('preserve','stereo','mono'): raise ValueError('사운드는 원본 유지, 스테레오 또는 모노를 선택하세요.')
             encoder = encoder or ('hevc_videotoolbox' if sys.platform=='darwin' else 'libx265')
             if 'videotoolbox' in encoder and sys.platform!='darwin':
@@ -386,7 +386,7 @@ class Engine(QueueRuntime):
             rows = apply_ranges([self.probe(p) for p in resolved],{str(Path(k).resolve()):v for k,v in (cuts or {}).items()})
             trimmed=any('trim_start' in r for r in rows)
             if trimmed and any(any(t['codec_type'] not in ('video','audio') for t in r['streams']) for r in rows):raise ValueError('구간 편집은 영상/오디오 구성만 지원합니다. 자막/첨부 트랙이 있는 원본은 별도 보존하세요.')
-            prefix_copy=(strategy=='smart' and smart.can_copy(self,dict(sources=rows,audio_mode=audio_mode)))
+            prefix_copy=(strategy in ('smart','copy') and smart.can_copy(self,dict(sources=rows,audio_mode=audio_mode,strategy=strategy)))
             if trimmed and len(rows)>1 and not normalize and not prefix_copy:raise ValueError('구간을 편집해 병합하려면 ‘형식을 맞춰 병합’을 명시적으로 체크하세요.')
             if any(any(r[k] != allowed[r['path']][k] for k in ('size','mtime_ns')) for r in rows): raise ValueError('분석 이후 원본이 변경되었습니다. 다시 분석하세요.')
             if any(any(c in p for c in '\n\r\x00') for p in resolved): raise ValueError('줄바꿈이 포함된 경로는 지원하지 않습니다.')
@@ -494,9 +494,14 @@ class Engine(QueueRuntime):
         if len(j['sources'])==1: return ['-i',j['sources'][0]['path']]
         manifest = self.root/(j['id']+'.ffconcat')
         text = 'ffconcat version 1.0\n'
+        copy_cut = j.get('smart',{}).get('action')=='copy'
         for r in j['sources']:
             escaped = r['path'].replace('\\','/').replace("'", "'\\''")
-            text += f"file '{escaped}'\nduration {r['duration']:.9f}\n"
+            if copy_cut and 'trim_end' in r:
+                # Approved tail cut without transcoding: cut inside the concat step so every input keeps its original container/time base.
+                text += f"file '{escaped}'\nduration {kept_duration(r):.9f}\noutpoint {r['trim_end']:.9f}\n"
+            else:
+                text += f"file '{escaped}'\nduration {r['duration']:.9f}\n"
         manifest.write_text(text, encoding='utf-8')
         return ['-f','concat','-safe','0','-i',str(manifest)]
 
@@ -542,24 +547,6 @@ class Engine(QueueRuntime):
             merge=dict(j,sources=normalized)
             self.progress.update(stage='통일된 파일 병합',percent=0)
             self.run_process([self.ffmpeg,'-hide_banner','-nostdin','-n','-v','warning',*self.input_args(merge),'-map','0','-c','copy','-progress','pipe:1','-nostats','-f',codec_spec(j['encoder'])['container'],str(part)],log,j['duration'])
-
-    def copy_prefix_merge(self,j,part,log):
-        """Cut approved trailing prefixes without transcoding compact compatible streams."""
-        sources=[]
-        with workspace(j,log) as directory:
-            for i,row in enumerate(j['sources']):
-                if 'trim_start' not in row:
-                    sources.append(row);continue
-                clip=directory/f'{i}.mkv';clip.unlink(missing_ok=True)
-                sub=dict(j,sources=[row],duration=kept_duration(row))
-                self.progress.update(stage=f'원본 화질 유지 · 끝부분 자르기 {i+1}/{len(j["sources"])}',percent=0)
-                self.run_process(self.command(sub,clip),log,sub['duration'])
-                actual=self.probe(clip)
-                if abs(actual['duration']-sub['duration'])>1 or self.signature(actual)!=self.signature(row):
-                    raise ValueError('스트림 복사 자르기의 길이/스트림 검증 실패')
-                sources.append(actual)
-            merge=dict(j,sources=sources)
-            self.run_process(self.command(merge,part),log,j['duration'])
 
     def run_process(self,cmd,log,total=0):
         with log.open('a', encoding='utf-8') as err:
@@ -665,7 +652,6 @@ class Engine(QueueRuntime):
                 finally:j['analysis_seconds']=time.monotonic()-analysis_started
                 self.save()
                 if j.get('smart',{}).get('action')=='hybrid':smart.execute_hybrid(self,j,part,log)
-                elif j.get('smart',{}).get('action')=='copy' and len(j['sources'])>1 and any('trim_start' in r for r in j['sources']):self.copy_prefix_merge(j,part,log)
                 elif j.get('normalization'): self.normalized_merge(j,part,log)
                 else: self.run_process(self.command(j,part),log,j['duration'])
                 smart.guard_result(self,j,part,log)
