@@ -654,6 +654,8 @@ class Engine(QueueRuntime):
                 if j.get('smart',{}).get('action')=='hybrid':smart.execute_hybrid(self,j,part,log)
                 elif j.get('normalization'): self.normalized_merge(j,part,log)
                 else: self.run_process(self.command(j,part),log,j['duration'])
+                # SMB shares may store the name in another Unicode form than the one passed to ffmpeg; re-resolve it from the listing.
+                pathfit.clear_cache();part=pathfit.fit_existing(part)
                 smart.guard_result(self,j,part,log)
                 j['encode_seconds'] = time.monotonic()-started
                 j['status']='validating'; self._phase('validating'); self.save()
