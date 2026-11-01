@@ -84,6 +84,7 @@ def _size(text):
 
 def build(rows, batches=None, path_map=None, config=None):
     """Return {'clusters': [...], 'summary': {...}} without touching any file."""
+    pathfit.clear_cache()
     wanted = {int(b) for b in batches} if batches else None
     by_lecture = OrderedDict()
     for row in rows:

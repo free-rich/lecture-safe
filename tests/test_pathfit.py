@@ -29,6 +29,15 @@ class PathFitTests(unittest.TestCase):
         second = pathfit.make_dirs(self.base / self.nfc('가') / self.nfc('나'))
         self.assertEqual(first, second)
 
+    def test_mixed_spelling_is_rebuilt_from_the_listing(self):
+        folder = self.base / self.nfd('아마존관련')
+        folder.mkdir()
+        (folder / self.nfd('챕터9.mp4')).write_bytes(b'x')
+        mixed = self.base / self.nfd('아마존관련') / self.nfc('챕터9.mp4')      # parent decomposed, file composed
+        fitted = pathfit.fit_existing(mixed)
+        self.assertTrue(fitted.exists())
+        self.assertEqual(self.nfc(fitted.name), self.nfc('챕터9.mp4'))     # whichever spelling the volume stores
+
     def test_unknown_paths_stay_unchanged(self):
         missing = self.base / 'nothing' / self.nfc('한글.mkv')
         self.assertEqual(pathfit.fit_existing(missing), missing)

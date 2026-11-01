@@ -1,60 +1,78 @@
 """Find or create folders whose Korean names exist under another Unicode spelling.
 
-A Windows share mounted on a Mac lists Korean names decomposed (NFD) and then refuses the
-composed (NFC) spelling used in the plan CSV, so existing folders look missing and creating them
-fails with "File exists". These helpers keep an existing spelling, otherwise use the existing
-entry whose NFC form matches, and create missing folders one level at a time with the real
-parent. On file systems without the problem they behave like ordinary path checks.
+A Windows share mounted on a Mac lists Korean names decomposed (NFD) and often refuses the
+composed (NFC) spelling used in the plan CSV. Which spelling works can even change with the
+client's name cache, so a path that opened a minute ago may fail later. The only dependable
+source is the folder listing: each component is taken from the listing entry whose NFC form
+matches. Directory listings are cached per call sequence; ``clear_cache`` forgets them.
+Components that are not listed (or folders that cannot be listed) keep the caller's spelling,
+so ordinary file systems behave exactly as before.
 """
 import os
 import unicodedata
 from pathlib import Path
 
+_cache = {}
 
-def _same(a, b):
-    return unicodedata.normalize('NFC', a) == unicodedata.normalize('NFC', b)
+
+def _nfc(text):
+    return unicodedata.normalize('NFC', text)
+
+
+def clear_cache():
+    _cache.clear()
+
+
+def _entries(directory):
+    key = str(directory)
+    if key not in _cache:
+        try:
+            _cache[key] = {_nfc(name): name for name in os.listdir(directory)}
+        except OSError:
+            _cache[key] = None
+    return _cache[key]
 
 
 def fit_existing(path):
-    """Return the path with each existing component in the spelling the file system accepts."""
+    """Return the path with each existing component spelled as the file system lists it."""
     p = Path(path)
-    try:
-        if p.exists():
-            return p
-        parts = p.parts
-        if not parts:
-            return p
-        cur = Path(parts[0])
-        for i, part in enumerate(parts[1:], 1):
-            nxt = cur / part
-            if nxt.exists():
-                cur = nxt
-                continue
-            hit = next((n for n in os.listdir(cur) if _same(n, part)), None)
-            if hit is None:
-                return cur.joinpath(*parts[i:])
-            cur = cur / hit
-        return cur
-    except (OSError, ValueError):
+    parts = p.parts
+    if not parts:
         return p
+    cur = Path(parts[0])
+    for i, part in enumerate(parts[1:], 1):
+        entries = _entries(cur)
+        real = entries.get(_nfc(part)) if entries is not None else None
+        if real is None:
+            return cur.joinpath(*parts[i:])
+        cur = cur / real
+    return cur
 
 
 def make_dirs(path):
     """mkdir -p that never trips over a folder that exists in another spelling. Returns the real path."""
-    p = fit_existing(path)
-    if p.is_dir():
-        return p
+    clear_cache()
+    p = Path(path)
     parts = p.parts
     cur = Path(parts[0])
     for part in parts[1:]:
-        nxt = cur / part
-        if not nxt.is_dir():
+        entries = _entries(cur)
+        real = entries.get(_nfc(part)) if entries is not None else None
+        if real is None:
+            nxt = cur / part
             try:
                 nxt.mkdir()
             except FileExistsError:
                 pass
-            nxt = fit_existing(nxt)
-            if not nxt.is_dir():
-                raise FileExistsError(f'폴더를 만들 수 없습니다: {nxt}')
+            _cache.pop(str(cur), None)
+            entries = _entries(cur)
+            real = entries.get(_nfc(part)) if entries is not None else None
+            if real is None:
+                if not nxt.is_dir():
+                    raise FileExistsError(f'폴더를 만들 수 없습니다: {nxt}')
+                real = part   # e.g. a case-insensitive match the listing spelling cannot express
+        nxt = cur / real
+        if not nxt.is_dir():
+            raise FileExistsError(f'폴더가 아닌 항목이 있습니다: {nxt}')
         cur = nxt
     return cur
