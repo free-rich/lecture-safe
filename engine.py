@@ -207,7 +207,7 @@ class Engine(QueueRuntime):
         self.encoder_checks[encoder]=result
         return result
 
-    def analyze_tail(self,path,lookback=1800,min_idle=60,_batch=False):
+    def analyze_tail(self,path,lookback=600,min_idle=60,_batch=False):
         path=str(Path(path).resolve())
         row=next((r for r in self.catalog if r['path']==path and 'error' not in r),None)
         if row is None:raise ValueError('분석한 파일만 검사할 수 있습니다.')
@@ -229,7 +229,7 @@ class Engine(QueueRuntime):
             atomic_json(self.tail_db,self.tail_checks)
         return self.tail_checks[path]
 
-    def analyze_tails(self,paths,lookback=1800,min_idle=60,auto_apply=False,unchecked_only=True):
+    def analyze_tails(self,paths,lookback=600,min_idle=60,auto_apply=False,unchecked_only=True):
         if not isinstance(paths,list) or not paths:raise ValueError('검사할 파일을 선택하세요.')
         paths=list(dict.fromkeys(str(Path(p).resolve()) for p in paths))
         rows={r['path']:r for r in self.catalog if 'error' not in r}
