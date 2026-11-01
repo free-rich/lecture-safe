@@ -176,6 +176,18 @@ class ImportTests(unittest.TestCase):
         created = plan_import.apply(sched, out)
         self.assertEqual((created['approved_merges'], created['review_merges']), (1, 0))
 
+    def test_groups_carry_tail_policy_and_no_option_leaks(self):
+        for row, mb in zip(self.rows, (10, 10, 4000, 4000, 4000)):
+            row['크기MB'] = str(mb)
+        p = self.base/'sized2.csv'
+        with open(p, 'w', encoding='utf-8-sig', newline='') as h:
+            w = csv.DictWriter(h, fieldnames=list(self.rows[0])); w.writeheader(); w.writerows(self.rows)
+        sched = Scheduler(FakeEngine(self.base/'state4'), threading.Lock(), clock=lambda: 2_000_000_000)
+        plan_import.apply(sched, plan_import.build(plan_import.load_rows(p)), device='mac')
+        self.assertTrue(sched.data['library'])
+        self.assertTrue(all(g['tail_policy'] == 'auto' for g in sched.data['library']))   # a group's own 'off' would override the schedule
+        self.assertEqual(sched.data['schedules'][0]['options'], {})   # crf 55 must not reach hevc_videotoolbox
+
     def test_bad_csv(self):
         bad = self.base/'bad.csv'; bad.write_text('a,b\n1,2\n', encoding='utf-8')
         with self.assertRaises(ValueError): plan_import.load_rows(bad)

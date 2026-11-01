@@ -202,7 +202,9 @@ def apply(scheduler, plan, device='pc', audio_mode='mono', options=None, run_now
             ids.append(group['id'])
             created['groups'] += 1
         root = os.path.commonpath([str(Path(o)) for o in outputs]) if outputs else ''
-        schedule = scheduler.create(name=f'배치 {batch}', group_ids=ids, output=root, options=opts, mode='manual',
+        # Group options are complete; schedule-level options are merged underneath them, so keeping
+        # opts here would leak a CQ/q:v value into copy groups (hevc_videotoolbox rejects crf 55).
+        schedule = scheduler.create(name=f'배치 {batch}', group_ids=ids, output=root, options={}, mode='manual',
                                     preserve_tree=False, run_now=run_now is True, tail_policy=tail_policy)
         created['schedules'].append(schedule['id'])
     return created
