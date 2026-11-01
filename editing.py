@@ -44,8 +44,8 @@ def analyze(ffmpeg,row,lookback,min_idle,log,stop,update,register):
 
 def _analyze_window(ffmpeg,row,lookback,min_idle,log,stop,update,register):
     offset=max(0,row['duration']-lookback);window=row['duration']-offset
-    # Long windows read key frames only (a freeze is >= min_idle seconds, far longer than a GOP); short ones keep exact 1 fps sampling.
-    sparse=window>3600
+    # Long windows read key frames only (a freeze is >= min_idle seconds, far longer than a GOP; this also keeps per-file cost low); short ones keep exact 1 fps sampling.
+    sparse=window>600
     modes=[('영상 정지','freeze',['-map','0:v:0','-vf',('' if sparse else 'fps=1,')+f'scale=160:-2,freezedetect=n=-50dB:d={min_idle}','-an'])]
     audio_count=sum(s['codec_type']=='audio' for s in row['streams'])
     for i in range(audio_count):modes.append((f'오디오 {i+1} 무음','silence'+str(i),['-map',f'0:a:{i}','-af',f'silencedetect=noise=-45dB:d={min_idle}','-vn']))

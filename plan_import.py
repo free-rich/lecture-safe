@@ -187,7 +187,7 @@ def apply(scheduler, plan, device='pc', audio_mode='mono', options=None, run_now
                 c = payload
                 label = c['start'].strftime('%Y-%m-%d') if c['start'] else 'merge'
                 group = scheduler.library.save(name=f"{c['lecture']} · {label} 병합 {len(c['files'])}개" + (' · 복사' if c.get('low') else ''), files=c['files'], merge=True,
-                                               approved=c['status'] == 'auto', options=copy_opts if c.get('low') else opts, output=c['output'])
+                                               approved=c['status'] == 'auto', options=copy_opts if c.get('low') else opts, output=c['output'], tail_policy=tail_policy)
                 created['copied_groups'] += 1 if c.get('low') else 0
                 created['approved_merges' if c['status'] == 'auto' else 'review_merges'] += 1
                 outputs.append(c['output'])
@@ -195,7 +195,7 @@ def apply(scheduler, plan, device='pc', audio_mode='mono', options=None, run_now
                 out, items, low = payload
                 files = [p for item in items for p in item['files']]
                 group = scheduler.library.save(name=f"{items[0]['lecture']} · 개별 {len(files)}개" + (' · 복사' if low else ''), files=files, merge=False,
-                                               approved=False, options=copy_opts if low else opts, output=out)
+                                               approved=False, options=copy_opts if low else opts, output=out, tail_policy=tail_policy)
                 created['copied_groups'] += 1 if low else 0
                 created['single_files'] += len(files)
                 outputs.append(out)
