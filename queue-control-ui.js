@@ -30,12 +30,29 @@ $('qcAfter').onclick=()=>run(()=>post('/queue/pause',{mode:'after_file',reason:'
 $('qcResume').onclick=()=>run(()=>post('/queue/resume'));
 $('qcWatchSave').onclick=()=>run(()=>post('/queue/watch',{apps:$('qcWatch').value.split(',').map((s)=>s.trim()).filter(Boolean)}));
 $('qcShare').onclick=()=>run(async()=>{const r=await post('/progress/config',{device:$('qcDevice').value.trim(),dir:$('qcDir').value.trim()});$('qcShareMsg').textContent='저장됨: '+r.device});
-function planBody(){const b=$('qcBatches').value.split(',').map((s)=>parseInt(s,10)).filter(Number.isFinite);return {csv:$('qcCsv').value.trim(),device:$('qcPlanDevice').value,batches:b.length?b:null}}
+let planRows=[];
+function planBody(extra){const b=$('qcBatches').value.split(',').map((x)=>parseInt(x,10)).filter(Number.isFinite);return Object.assign({csv:$('qcCsv').value.trim(),device:$('qcPlanDevice').value,batches:b.length?b:null},extra||{})}
+function decisions(){const d={};document.querySelectorAll('#qcPlanOut input[data-key]').forEach((c)=>{const r=planRows.find((x)=>x.key===c.dataset.key);if(!r)return;if(r.status==='auto'&&!c.checked)d[r.key]='split';if(r.status==='review'&&c.checked)d[r.key]='merge'});return d}
+function drawPlan(){const q=($('qcFilter')?$('qcFilter').value:'').trim().toLowerCase();
+ const rows=planRows.filter((r)=>!q||(r.lecture+' '+r.category+' '+r.names.join(' ')).toLowerCase().includes(q));
+ const d=decisions();const merged=planRows.filter((r)=>(r.status==='auto'&&d[r.key]!=='split')||(r.status==='review'&&d[r.key]==='merge')).length;
+ $('qcCount').textContent=`병합 ${merged}건 / 전체 병합 후보 ${planRows.length}건`;
+ $('qcRows').innerHTML=rows.map((r)=>`<tr><td><input type="checkbox" data-key="${esc(r.key)}" ${r.checked?'checked':''} aria-label="병합"></td><td>${esc(r.category)}<br>${esc(r.lecture)}<br><small>${esc(r.start||'')}${r.midnight?' · 자정 넘김':''}</small></td><td>${esc(r.names.join(', '))}${r.files>r.names.length?' 외 '+(r.files-r.names.length)+'개':''}</td><td>${r.status==='review'?'<b>확인 필요</b> · ':''}${esc(r.text)}</td></tr>`).join('')}
 $('qcPreview').onclick=()=>run(async()=>{const r=await post('/plan/preview',planBody());const s=r.summary;
+ planRows=[...r.review.map((x)=>Object.assign(x,{checked:false})),...r.auto.map((x)=>Object.assign(x,{checked:true}))];
  $('qcImport').disabled=false;
- $('qcPlanOut').innerHTML=`<div>파일 ${s.files}개 → 결과 ${s.outputs}개 · 자동 병합 ${s.auto_merges}건(자정 넘김 ${s.midnight}) · <b>확인 필요 ${s.review_merges}건</b> · 개별 ${s.singles}건</div>`+
- (r.review.length?`<table style="width:100%;margin-top:6px"><tr><th>강의</th><th>파일</th><th>이유</th></tr>${r.review.map((c)=>`<tr><td>${esc(c.lecture)}<br>${esc(c.start||'')}</td><td>${esc(c.names.join(', '))}${c.files>c.names.length?' 외 '+(c.files-c.names.length)+'개':''}</td><td>${esc(c.text)}</td></tr>`).join('')}</table>`:'<div>확인할 항목이 없습니다.</div>')+(r.truncated?'<div>목록이 길어 일부만 표시했습니다.</div>':'')});
-$('qcImport').onclick=()=>run(async()=>{const r=await post('/plan/import',planBody());$('qcPlanOut').innerHTML=`저장 완료: 스케줄 ${r.schedules.length}개 · 그룹 ${r.groups}개 (자동 승인 병합 ${r.approved_merges}, 확인 대기 ${r.review_merges}, 개별 파일 ${r.single_files}). 아래 스케줄 목록에서 시작하세요.`;$('qcImport').disabled=true});
+ $('qcPlanOut').innerHTML=`<div>파일 ${s.files}개 → 결과 ${s.outputs}개 · 자동 병합 ${s.auto_merges}건(자정 넘김 ${s.midnight}) · <b>확인 필요 ${s.review_merges}건</b> · 개별 ${s.singles}건</div>
+ <div style="margin:6px 0">날짜가 같아도 합치면 안 되는 것은 체크를 해제하세요. 확인 필요 항목은 체크해야 병합합니다. <span id="qcCount"></span></div>
+ <input id="qcFilter" placeholder="강의·파일 이름으로 찾기" style="width:50%"> <button id="qcAllOff">보이는 항목 모두 해제</button> <button id="qcAllOn">보이는 항목 모두 체크</button>
+ <div style="max-height:420px;overflow:auto;margin-top:6px"><table style="width:100%"><tr><th>병합</th><th>강의</th><th>파일</th><th>이유</th></tr><tbody id="qcRows"></tbody></table></div>`;
+ $('qcFilter').oninput=drawPlan;
+ const setAll=(v)=>{const q=$('qcFilter').value.trim().toLowerCase();document.querySelectorAll('#qcRows input[data-key]').forEach((c)=>{c.checked=v});drawKeep()};
+ function drawKeep(){document.querySelectorAll('#qcRows input[data-key]').forEach((c)=>{const r=planRows.find((x)=>x.key===c.dataset.key);if(r)r.checked=c.checked});drawPlan()}
+ $('qcAllOff').onclick=()=>setAll(false);$('qcAllOn').onclick=()=>setAll(true);
+ $('qcRows').onchange=(e)=>{const r=planRows.find((x)=>x.key===e.target.dataset.key);if(r){r.checked=e.target.checked;drawPlan()}};
+ drawPlan()});
+$('qcImport').onclick=()=>run(async()=>{const d={};planRows.forEach((r)=>{if(r.status==='auto'&&!r.checked)d[r.key]='split';if(r.status==='review'&&r.checked)d[r.key]='merge'});
+ const r=await post('/plan/import',planBody({decisions:d}));$('qcPlanOut').innerHTML=`저장 완료: 스케줄 ${r.schedules.length}개 · 그룹 ${r.groups}개 (승인한 병합 ${r.approved_merges}, 확인 대기 ${r.review_merges}, 개별 파일 ${r.single_files}). 아래 스케줄 목록에서 시작하세요.`;$('qcImport').disabled=true});
 async function refresh(){try{const s=await (await fetch('/state',{headers:{'X-Token':token}})).json();const q=s.queue_control||{};
  $('qcState').textContent=q.hold?(q.frozen?'일시정지됨 — 인코더가 멈춰 있습니다. ':'현재 파일까지만 처리하고 새 작업을 시작하지 않습니다. ')+(q.hold_reason||''):'정상 진행 중 (활성 작업 '+(q.active||[]).length+'개)';
  $('qcFreeze').disabled=q.hold&&q.frozen;$('qcResume').disabled=!q.hold;

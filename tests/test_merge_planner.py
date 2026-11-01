@@ -115,6 +115,18 @@ class ImportTests(unittest.TestCase):
     def test_path_map_for_mac(self):
         self.assertEqual(plan_import.map_path('H:\\강의\\a.mkv', [('H:\\', '/Volumes/H/')]), '/Volumes/H/강의/a.mkv')
 
+    def test_checkbox_decisions(self):
+        plan = plan_import.build(plan_import.load_rows(self.csv))
+        auto = next(c for c in plan['clusters'] if c['status'] == 'auto'); review = next(c for c in plan['clusters'] if c['status'] == 'review')
+        self.assertEqual(len({c['key'] for c in plan['clusters']}), len(plan['clusters']))
+        out = plan_import.decide(plan, {auto['key']: 'split', review['key']: 'merge', 'unknown': 'split'})
+        s = out['summary']
+        self.assertEqual((s['auto_merges'], s['review_merges'], s['singles']), (1, 0, 3))   # auto split in 2, review approved
+        self.assertEqual(plan_import.decide(plan, None)['summary'], plan['summary'])
+        sched = Scheduler(FakeEngine(self.base/'state2'), threading.Lock(), clock=lambda: 2_000_000_000)
+        created = plan_import.apply(sched, out)
+        self.assertEqual((created['approved_merges'], created['review_merges']), (1, 0))
+
     def test_bad_csv(self):
         bad = self.base/'bad.csv'; bad.write_text('a,b\n1,2\n', encoding='utf-8')
         with self.assertRaises(ValueError): plan_import.load_rows(bad)

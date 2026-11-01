@@ -11,6 +11,7 @@ Result per cluster:
             format, no time of day, very long result)
 Originals are never touched; the merged result is still fully decoded and checked.
 """
+import hashlib
 import re
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -123,6 +124,7 @@ def _cluster(files, relations, gaps, cfg):
     end = (last['start'] + timedelta(seconds=last.get('duration') or 0)) if last['start'] else None
     status = 'single' if len(files) == 1 else ('review' if review else 'auto')
     return {
+        'key': hashlib.sha1('\n'.join(str(f['path']) for f in files).encode('utf-8')).hexdigest()[:12],
         'files': [f['path'] for f in files],
         'merge': len(files) > 1,
         'status': status,

@@ -76,20 +76,44 @@ def build(rows, batches=None, path_map=None, config=None):
             items.append(dict(path=map_path(row['원본경로'], path_map), duration=minutes * 60, width=width, height=height))
         for c in plan_merges(items, config):
             clusters.append(dict(c, batch=batch, category=group['category'], lecture=group['lecture'], output=out))
-    summary = dict(files=sum(len(c['files']) for c in clusters), outputs=len(clusters),
-                   auto_merges=sum(1 for c in clusters if c['status'] == 'auto'),
-                   review_merges=sum(1 for c in clusters if c['status'] == 'review'),
-                   singles=sum(1 for c in clusters if c['status'] == 'single'),
-                   midnight=sum(1 for c in clusters if c['midnight']),
-                   merged_files=sum(len(c['files']) for c in clusters if c['merge']))
-    return {'clusters': clusters, 'summary': summary}
+    return {'clusters': clusters, 'summary': summarize(clusters)}
 
 
-def public(plan, limit=200):
+def decide(plan, decisions):
+    """Apply the person's checkbox choices. decisions: {cluster key: 'merge' | 'split'}.
+
+    'split' turns a planned merge into separate files; 'merge' approves a cluster that was
+    left for review. Unknown keys are ignored; unlisted clusters keep the automatic result.
+    """
+    decisions = decisions or {}
+    clusters = []
+    for c in plan['clusters']:
+        choice = decisions.get(c['key'])
+        if choice == 'split' and c['merge']:
+            for path in c['files']:
+                clusters.append(dict(c, key=c['key'] + ':' + str(abs(hash(path)) % 10**6), files=[path], merge=False, status='single', reasons=[],
+                                     review_reasons=[], text='사용자가 병합 해제', gaps_min=[], midnight=False))
+            continue
+        if choice == 'merge' and c['status'] == 'review':
+            c = dict(c, status='auto', text=(c['text'] + ' · 사용자가 병합 승인').strip(' ·'))
+        clusters.append(c)
+    return {'clusters': clusters, 'summary': summarize(clusters)}
+
+
+def summarize(clusters):
+    return dict(files=sum(len(c['files']) for c in clusters), outputs=len(clusters),
+                auto_merges=sum(1 for c in clusters if c['status'] == 'auto'),
+                review_merges=sum(1 for c in clusters if c['status'] == 'review'),
+                singles=sum(1 for c in clusters if c['status'] == 'single'),
+                midnight=sum(1 for c in clusters if c['midnight']),
+                merged_files=sum(len(c['files']) for c in clusters if c['merge']))
+
+
+def public(plan, limit=3000):
     """JSON friendly view for the browser; review items first."""
     def row(c):
-        return dict(batch=c['batch'], category=c['category'], lecture=c['lecture'], status=c['status'], files=len(c['files']),
-                    names=[Path(p.replace('\\', '/')).name for p in c['files']][:6], text=c['text'], hours=c['hours'],
+        return dict(key=c['key'], batch=c['batch'], category=c['category'], lecture=c['lecture'], status=c['status'], files=len(c['files']),
+                    names=[Path(p.replace('\\', '/')).name for p in c['files']][:8], text=c['text'], hours=c['hours'],
                     start=c['start'].isoformat(sep=' ', timespec='minutes') if c['start'] else None,
                     end=c['end'].isoformat(sep=' ', timespec='minutes') if c['end'] else None, midnight=c['midnight'])
     review = [row(c) for c in plan['clusters'] if c['status'] == 'review']
