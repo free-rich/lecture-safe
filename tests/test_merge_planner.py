@@ -1,3 +1,4 @@
+import os
 import csv
 import tempfile
 import threading
@@ -118,6 +119,16 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(plan_import.map_path('f:\\out\\x', pairs), '/Volumes/F/out/x')
         self.assertEqual(plan_import.map_path('D:\\keep\\a.mkv', pairs), 'D:\\keep\\a.mkv')
         self.assertEqual(plan_import.map_path('H:\\a.mkv', []), 'H:\\a.mkv')
+
+    def test_fit_unicode_prefers_existing_spelling(self):
+        import unicodedata
+        nfd = self.base/unicodedata.normalize('NFD', '강의 폴더')
+        nfd.mkdir(exist_ok=True)
+        (nfd/unicodedata.normalize('NFD', '한글.mkv')).write_bytes(b'x')
+        composed = unicodedata.normalize('NFC', str(nfd/'한글.mkv'))
+        fitted = plan_import.fit_unicode(composed)
+        self.assertTrue(os.path.exists(fitted))
+        self.assertEqual(plan_import.fit_unicode('/no/such/한글.mkv'), '/no/such/한글.mkv')   # unknown stays unchanged
 
     def test_checkbox_decisions(self):
         plan = plan_import.build(plan_import.load_rows(self.csv))

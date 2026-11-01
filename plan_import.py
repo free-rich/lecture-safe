@@ -10,6 +10,7 @@ until a schedule is started.
 """
 import csv
 import os
+import unicodedata
 from collections import OrderedDict
 from pathlib import Path
 
@@ -45,6 +46,25 @@ def map_path(value, pairs):
     return value
 
 
+def fit_unicode(path):
+    """Use the spelling the file system actually accepts for Korean names.
+
+    A Windows share mounted on a Mac can open names only in decomposed (NFD) form while the CSV
+    holds composed (NFC) text, so the same file appears missing. Only an existing alternative
+    replaces the path; unknown or not-yet-created paths are returned unchanged.
+    """
+    try:
+        if os.path.exists(path):
+            return path
+        for form in ('NFD', 'NFC'):
+            alt = unicodedata.normalize(form, path)
+            if alt != path and os.path.exists(alt):
+                return alt
+    except (OSError, ValueError):
+        pass
+    return path
+
+
 def _size(text):
     try:
         w, h = str(text).lower().split('x')
@@ -63,6 +83,8 @@ def build(rows, batches=None, path_map=None, config=None):
         if wanted is not None and batch not in wanted:
             continue
         out = map_path(row['출력폴더'], path_map)
+        if path_map:
+            out = fit_unicode(out)
         by_lecture.setdefault((batch, out), dict(category=row['카테고리'], lecture=row['강의'], rows=[]))['rows'].append(row)
     clusters = []
     for (batch, out), group in by_lecture.items():
@@ -73,7 +95,7 @@ def build(rows, batches=None, path_map=None, config=None):
                 minutes = float(row['길이(분)'] or 0)
             except ValueError:
                 minutes = 0.0
-            items.append(dict(path=map_path(row['원본경로'], path_map), duration=minutes * 60, width=width, height=height))
+            items.append(dict(path=(fit_unicode if path_map else str)(map_path(row['원본경로'], path_map)), duration=minutes * 60, width=width, height=height))
         for c in plan_merges(items, config):
             clusters.append(dict(c, batch=batch, category=group['category'], lecture=group['lecture'], output=out))
     return {'clusters': clusters, 'summary': summarize(clusters)}
