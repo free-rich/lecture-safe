@@ -21,6 +21,9 @@ box.innerHTML=`<h2 style="margin:0 0 8px;font-size:17px">전체 압축 제어</h
 <input id="qcCsv" style="width:70%" placeholder="2_변환대상_영상.csv 경로"> 
 <select id="qcPlanDevice"><option value="pc">PC (NVENC)</option><option value="mac">Mac (VideoToolbox)</option></select>
 <input id="qcBatches" size="8" placeholder="배치 1,2"> <button id="qcPreview">미리보기</button> <button id="qcImport" disabled>스케줄로 저장</button>
+<div style="margin-top:6px"><label for="qcMap">경로 매핑 — 이 컴퓨터에서 보이는 경로로 바꿉니다. 한 줄에 하나씩 <code>CSV 경로 =&gt; 이 컴퓨터 경로</code></label><br>
+<textarea id="qcMap" rows="3" style="width:70%" placeholder="H:\\ => /Volumes/H/&#10;F:\\ => /Volumes/F/"></textarea>
+<div><small>원본경로와 출력폴더 모두에 적용됩니다. 비워 두면 CSV의 경로를 그대로 씁니다. 입력한 내용은 이 브라우저/창에 기억됩니다.</small></div></div>
 <div id="qcPlanOut" style="margin-top:8px"></div></details>`;
 const anchor=$('runtimeMode');(anchor&&anchor.parentNode?anchor.parentNode.insertBefore(box,anchor.nextSibling):document.body.prepend(box));
 const say=(e)=>{$('qcErr').textContent=e?(e.message||String(e)):''};
@@ -30,8 +33,12 @@ $('qcAfter').onclick=()=>run(()=>post('/queue/pause',{mode:'after_file',reason:'
 $('qcResume').onclick=()=>run(()=>post('/queue/resume'));
 $('qcWatchSave').onclick=()=>run(()=>post('/queue/watch',{apps:$('qcWatch').value.split(',').map((s)=>s.trim()).filter(Boolean)}));
 $('qcShare').onclick=()=>run(async()=>{const r=await post('/progress/config',{device:$('qcDevice').value.trim(),dir:$('qcDir').value.trim()});$('qcShareMsg').textContent='저장됨: '+r.device});
+try{$('qcMap').value=localStorage.getItem('lsPathMap')||''}catch(e){}
+function parseMap(){const out=[];$('qcMap').value.split('\n').forEach((line,i)=>{const t=line.trim();if(!t)return;const m=t.split(/\s*(?:=>|->|→)\s*/);
+ if(m.length!==2||!m[0]||!m[1])throw new Error('경로 매핑 '+(i+1)+'번째 줄 형식이 틀립니다. 예: H:\\ => /Volumes/H/');out.push([m[0],m[1]])});
+ try{localStorage.setItem('lsPathMap',$('qcMap').value)}catch(e){}return out}
 let planRows=[];
-function planBody(extra){const b=$('qcBatches').value.split(',').map((x)=>parseInt(x,10)).filter(Number.isFinite);return Object.assign({csv:$('qcCsv').value.trim(),device:$('qcPlanDevice').value,batches:b.length?b:null},extra||{})}
+function planBody(extra){const b=$('qcBatches').value.split(',').map((x)=>parseInt(x,10)).filter(Number.isFinite);return Object.assign({csv:$('qcCsv').value.trim(),device:$('qcPlanDevice').value,batches:b.length?b:null,path_map:parseMap()},extra||{})}
 function decisions(){const d={};document.querySelectorAll('#qcPlanOut input[data-key]').forEach((c)=>{const r=planRows.find((x)=>x.key===c.dataset.key);if(!r)return;if(r.status==='auto'&&!c.checked)d[r.key]='split';if(r.status==='review'&&c.checked)d[r.key]='merge'});return d}
 function drawPlan(){const q=($('qcFilter')?$('qcFilter').value:'').trim().toLowerCase();
  const rows=planRows.filter((r)=>!q||(r.lecture+' '+r.category+' '+r.names.join(' ')).toLowerCase().includes(q));

@@ -114,6 +114,10 @@ class ImportTests(unittest.TestCase):
 
     def test_path_map_for_mac(self):
         self.assertEqual(plan_import.map_path('H:\\강의\\a.mkv', [('H:\\', '/Volumes/H/')]), '/Volumes/H/강의/a.mkv')
+        pairs = [['H:\\', '/Volumes/H/'], ['F:\\', '/Volumes/F/']]   # JSON lists from the dashboard
+        self.assertEqual(plan_import.map_path('f:\\out\\x', pairs), '/Volumes/F/out/x')
+        self.assertEqual(plan_import.map_path('D:\\keep\\a.mkv', pairs), 'D:\\keep\\a.mkv')
+        self.assertEqual(plan_import.map_path('H:\\a.mkv', []), 'H:\\a.mkv')
 
     def test_checkbox_decisions(self):
         plan = plan_import.build(plan_import.load_rows(self.csv))
