@@ -153,6 +153,10 @@ class ImportTests(unittest.TestCase):
         sched = Scheduler(FakeEngine(self.base/'state3'), threading.Lock(), clock=lambda: 2_000_000_000)
         created = plan_import.apply(sched, plan, device='mac')
         self.assertEqual(created['copied_groups'], 1)
+        self.assertFalse(any(s['auto_start'] for s in sched.data['schedules']))
+        sched2 = Scheduler(FakeEngine(self.base/'state4'), threading.Lock(), clock=lambda: 2_000_000_000)
+        plan_import.apply(sched2, plan, device='mac', run_now=True)
+        self.assertTrue(all(s['auto_start'] and s['requested'] for s in sched2.data['schedules']))
         by_name = {Path(g['files'][0]['path'] if isinstance(g['files'][0], dict) else g['files'][0]).name: g for g in sched.data['library']}
         self.assertEqual(by_name['small.mp4']['options'], {'encoder': 'hevc_videotoolbox', 'strategy': 'copy', 'audio_mode': 'preserve'})
         self.assertEqual(by_name['big.mp4']['options']['encoder'], 'hevc_quality_videotoolbox')

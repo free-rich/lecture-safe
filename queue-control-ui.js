@@ -20,7 +20,7 @@ box.innerHTML=`<h2 style="margin:0 0 8px;font-size:17px">전체 압축 제어</h
 <p style="margin:6px 0">애매한 경우만 아래에 사람 확인 대상으로 나옵니다. 나머지 이어지는 녹화(자정 넘김 포함)는 자동 승인 병합으로 저장됩니다.</p>
 <input id="qcCsv" style="width:70%" placeholder="2_변환대상_영상.csv 경로"> 
 <select id="qcPlanDevice"><option value="pc">PC (NVENC)</option><option value="mac">Mac (VideoToolbox)</option></select>
-<input id="qcBatches" size="8" placeholder="배치 1,2"> <button id="qcPreview">미리보기</button> <button id="qcImport" disabled>스케줄로 저장</button>
+<input id="qcBatches" size="8" placeholder="배치 1,2"> <button id="qcPreview">미리보기</button> <label><input type="checkbox" id="qcRun"> 저장 후 바로 시작</label> <button id="qcImport" disabled>스케줄로 저장</button>
 <div style="margin-top:6px"><label for="qcMap">경로 매핑 — 이 컴퓨터에서 보이는 경로로 바꿉니다. 한 줄에 하나씩 <code>CSV 경로 =&gt; 이 컴퓨터 경로</code></label><br>
 <textarea id="qcMap" rows="3" style="width:70%" placeholder="H:\\ => /Volumes/H/&#10;F:\\ => /Volumes/F/"></textarea>
 <div><small>원본경로와 출력폴더 모두에 적용됩니다. 비워 두면 CSV의 경로를 그대로 씁니다. 입력한 내용은 이 브라우저/창에 기억됩니다.</small></div></div>
@@ -59,7 +59,7 @@ $('qcPreview').onclick=()=>run(async()=>{const r=await post('/plan/preview',plan
  $('qcRows').onchange=(e)=>{const r=planRows.find((x)=>x.key===e.target.dataset.key);if(r){r.checked=e.target.checked;drawPlan()}};
  drawPlan()});
 $('qcImport').onclick=()=>run(async()=>{const d={};planRows.forEach((r)=>{if(r.status==='auto'&&!r.checked)d[r.key]='split';if(r.status==='review'&&r.checked)d[r.key]='merge'});
- const r=await post('/plan/import',planBody({decisions:d}));$('qcPlanOut').innerHTML=`저장 완료: 스케줄 ${r.schedules.length}개 · 그룹 ${r.groups}개 (승인한 병합 ${r.approved_merges}, 확인 대기 ${r.review_merges}, 개별 파일 ${r.single_files}). 아래 스케줄 목록에서 시작하세요.`;$('qcImport').disabled=true});
+ const r=await post('/plan/import',planBody({decisions:d,run_now:!!$('qcRun').checked}));$('qcPlanOut').innerHTML=`저장 완료: 스케줄 ${r.schedules.length}개 · 그룹 ${r.groups}개 (승인한 병합 ${r.approved_merges}, 확인 대기 ${r.review_merges}, 개별 파일 ${r.single_files}). 아래 스케줄 목록에서 시작하세요.`;$('qcImport').disabled=true});
 async function refresh(){try{const s=await (await fetch('/state',{headers:{'X-Token':token}})).json();const q=s.queue_control||{};
  $('qcState').textContent=q.hold?(q.frozen?'일시정지됨 — 인코더가 멈춰 있습니다. ':'현재 파일까지만 처리하고 새 작업을 시작하지 않습니다. ')+(q.hold_reason||''):'정상 진행 중 (활성 작업 '+(q.active||[]).length+'개)';
  $('qcFreeze').disabled=q.hold&&q.frozen;$('qcResume').disabled=!q.hold;
