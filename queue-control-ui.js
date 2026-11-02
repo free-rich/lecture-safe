@@ -15,7 +15,7 @@ box.innerHTML=`<h2 style="margin:0 0 8px;font-size:17px">전체 압축 제어</h
 <input id="qcWatch" style="width:60%" placeholder="obs64.exe"> <button id="qcWatchSave">저장</button></details>
 <details style="margin-top:8px"><summary>PC·Mac 진행률 공유</summary>
 <p style="margin:6px 0">두 컴퓨터가 함께 보는 공유 폴더에 이 컴퓨터의 진행률을 5초마다 기록합니다. 영상은 올라가지 않습니다.</p>
-<input id="qcDevice" size="8" placeholder="PC 또는 Mac"> <input id="qcDir" style="width:55%" placeholder="공유 폴더 경로 (예: F:\\강의보관\\_진행현황)"> <button id="qcShare">저장</button> <span id="qcShareMsg"></span></details>
+<input id="qcDevice" size="8" placeholder="PC 또는 Mac"> <input id="qcDir" style="width:55%" placeholder="공유 폴더 경로 (예: F:\\강의보관\\_진행현황)"> <button id="qcPickDir" type="button">폴더 선택</button> <button id="qcShare">저장</button> <span id="qcShareMsg"></span></details>
 <details id="qcPlan" style="margin-top:8px"><summary>변환 계획 CSV에서 병합 자동 계획</summary>
 <p style="margin:6px 0">애매한 경우만 아래에 사람 확인 대상으로 나옵니다. 나머지 이어지는 녹화(자정 넘김 포함)는 자동 승인 병합으로 저장됩니다.</p>
 <input id="qcCsv" style="width:70%" placeholder="2_변환대상_영상.csv 경로"> 
@@ -32,6 +32,7 @@ $('qcFreeze').onclick=()=>run(()=>post('/queue/pause',{mode:'suspend',reason:'�
 $('qcAfter').onclick=()=>run(()=>post('/queue/pause',{mode:'after_file',reason:'현재 파일 후 정지'}));
 $('qcResume').onclick=()=>run(()=>post('/queue/resume'));
 $('qcWatchSave').onclick=()=>run(()=>post('/queue/watch',{apps:$('qcWatch').value.split(',').map((s)=>s.trim()).filter(Boolean)}));
+$('qcPickDir').onclick=()=>run(async()=>{const folder=await chooseLocalFolder($('qcDir').value||'');if(folder)$('qcDir').value=folder});
 $('qcShare').onclick=()=>run(async()=>{const r=await post('/progress/config',{device:$('qcDevice').value.trim(),dir:$('qcDir').value.trim()});$('qcShareMsg').textContent='저장됨: '+r.device});
 try{$('qcMap').value=localStorage.getItem('lsPathMap')||''}catch(e){}
 function parseMap(){const out=[];$('qcMap').value.split('\n').forEach((line,i)=>{const t=line.trim();if(!t)return;const m=t.split(/\s*(?:=>|->|→)\s*/);
