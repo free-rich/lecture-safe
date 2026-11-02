@@ -10,13 +10,16 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
+import pathfit
+
 EXTENSIONS = {'.mkv', '.mp4', '.mov', '.webm', '.flv', '.ts', '.m4v'}
 OPTIONS = {'encoder', 'bitrate', 'crf', 'preset', 'prores_profile', 'audio_mode', 'gpu_index', 'name_template', 'cuts', 'strategy', 'smart_quality'}
 
 
 def identity(path):
-    p = Path(path).resolve(strict=True)
-    st = p.stat()
+    Path(pathfit.fit_existing(path)).resolve(strict=True)
+    p = Path(path).resolve()
+    st = Path(pathfit.fit_existing(path)).stat()
     return {'path': str(p), 'size': st.st_size, 'mtime_ns': st.st_mtime_ns}
 
 
@@ -76,7 +79,7 @@ class Scheduler:
     def create(self, name='', folders=None, files=None, output='', options=None, mode='manual', at=None, auto_start=False, settle_seconds=120, custom_merge=False, group_ids=None, grouping='date', normalize=False, tail_policy='off', preserve_tree=True, run_now=False):
         if mode not in ('manual', 'once', 'watch'): raise ValueError('예약 유형을 선택하세요.')
         folders = [str(Path(p).expanduser().resolve(strict=True)) for p in (folders or [])]
-        files = [str(Path(p).expanduser().resolve(strict=True)) for p in (files or [])]
+        files = [(Path(pathfit.fit_existing(Path(p).expanduser())).resolve(strict=True), str(Path(p).expanduser().resolve()))[1] for p in (files or [])]
         if custom_merge and (folders or len(files)<2): raise ValueError('순서 지정 병합 후보는 개별 파일 2개 이상만 지정하세요. 폴더 입력은 비우세요.')
         group_ids=list(dict.fromkeys(group_ids or []))
         for gid in group_ids:self.library.find(gid)
@@ -234,7 +237,8 @@ class Scheduler:
                     p = (Path(base)/name).resolve()
                     if p.suffix.lower() in EXTENSIONS and not excluded(p): found.add(str(p))
         for name in s['files']:
-            p = Path(name).resolve(strict=True)
+            Path(pathfit.fit_existing(name)).resolve(strict=True)
+            p = Path(name).resolve()
             if not excluded(p): found.add(str(p))
         def natural(p):return [int(x) if x.isdigit() else x.casefold() for x in re.split(r"(\d+)",p)]
         return sorted(found,key=natural)
