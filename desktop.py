@@ -75,7 +75,11 @@ def main():
         # Verify the local instance is alive before opening its session.
         with urllib.request.urlopen(connection['url'],timeout=3) as response:
             if response.status!=200:raise RuntimeError('실행 중인 앱에 연결할 수 없습니다.')
-        webbrowser.open(connection['url']);return
+        # The app is already running in its own window. Opening its session address in the default
+        # browser would put a second control surface on the same queue, so a repeated launch only
+        # confirms that the running instance answers and ends. LECTURE_SAFE_OPEN_BROWSER=1 restores it.
+        if os.environ.get('LECTURE_SAFE_OPEN_BROWSER')=='1':webbrowser.open(connection['url'])
+        return
     ff,fp=tool_path('ffmpeg'),tool_path('ffprobe')
     engine=Engine(state,ff,fp)
     ready=threading.Event();context={}

@@ -238,3 +238,4 @@ The manual chapter mixed-schedule demonstrates one individual source and two exp
 - `editing.analyze` widens the lookback (x2, up to the whole file) while a freeze/silence reaches the window start, so multi-hour dead tails are found. Windows over 3600 s read key frames only (`-skip_frame nokey`) and accept a freeze end within 30 s of EOF.
 - `strategy='copy'` accepts approved tail cuts (start must be 0). The cut is done inside the concat step with `outpoint`, so MP4 and MKV inputs are never mixed (mixed time bases broke concat timestamps). It may drop the last few reordered frames at a cut.
 
+Second launch: when the instance guard is held, `desktop.py` only checks that the running instance answers and exits. It does not open the default browser, so the native window stays the only control surface on a queue. Set `LECTURE_SAFE_OPEN_BROWSER=1` to restore the old behavior.
