@@ -70,7 +70,12 @@ def build_status(snapshot, device, now=None, previous=None):
 def read_all(directory, now=None):
     now = now or time.time()
     result = []
-    for path in sorted(Path(directory).glob('*.json')):
+    try:
+        names = sorted(n for n in os.listdir(directory) if n.endswith('.json'))
+    except OSError:
+        # Some SMB mounts fail to list a folder yet open files by name; try the usual device files.
+        names = ['Mac.json', 'PC.json']
+    for path in (Path(directory) / n for n in names):
         try:
             doc = json.loads(path.read_text(encoding='utf-8'))
             if not isinstance(doc, dict) or 'device' not in doc:
