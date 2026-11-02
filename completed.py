@@ -1,9 +1,10 @@
 """Metadata-based completion history, independent of queue removal."""
 from pathlib import Path
 import json
+import pathfit
 
 def stamp(path):
-    s=Path(path).stat();return {'size':s.st_size,'mtime_ns':s.st_mtime_ns}
+    s=Path(pathfit.fit_existing(path)).stat();return {'size':s.st_size,'mtime_ns':s.st_mtime_ns}
 
 class Completed:
     def __init__(self,path):

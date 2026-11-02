@@ -9,6 +9,7 @@ Components that are not listed (or folders that cannot be listed) keep the calle
 so ordinary file systems behave exactly as before.
 """
 import os
+import time
 import unicodedata
 from pathlib import Path
 
@@ -26,10 +27,16 @@ def clear_cache():
 def _entries(directory):
     key = str(directory)
     if key not in _cache:
-        try:
-            _cache[key] = {_nfc(name): name for name in os.listdir(directory)}
-        except OSError:
-            _cache[key] = None
+        for attempt in range(8):
+            try:
+                _cache[key] = {_nfc(name): name for name in os.listdir(directory)}
+                break
+            except FileNotFoundError:
+                return None
+            except OSError:
+                time.sleep(0.4)   # SMB listings fail now and then (EINVAL) and work a moment later
+        else:
+            return None   # a failed listing is never cached
     return _cache[key]
 
 

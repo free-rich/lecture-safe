@@ -146,7 +146,7 @@ class Engine(QueueRuntime):
         duration = float(d.get('format', {}).get('duration', 0))
         if not math.isfinite(duration) or duration <= 0: raise ValueError('유효한 전체 길이가 없습니다.')
         if not any(s['codec_type'] == 'video' and not s.get('disposition', {}).get('attached_pic') for s in d['streams']): raise ValueError('영상 스트림이 없습니다.')
-        return {'source_device':str(Path(path).stat().st_dev),'path': str(Path(path).resolve()), 'duration': duration, 'streams': d['streams'], **fingerprint(path)}
+        return {'source_device':str(Path(pathfit.fit_existing(path)).stat().st_dev),'path': str(Path(path).resolve()), 'duration': duration, 'streams': d['streams'], **fingerprint(path)}
 
     def capabilities(self):
         p = subprocess.run([self.ffmpeg, '-hide_banner', '-encoders'], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=20, **process_options())
