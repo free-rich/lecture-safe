@@ -27,7 +27,7 @@ def atomic_json(path, value):
     os.replace(tmp, path)
 
 def fingerprint(path):
-    s = Path(path).stat()
+    s = Path(pathfit.fit_existing(path)).stat()
     return {'size': s.st_size, 'mtime_ns': s.st_mtime_ns}
 
 def natural(value):
@@ -140,7 +140,7 @@ class Engine(QueueRuntime):
         return result
 
     def probe(self, path):
-        p = subprocess.run([self.ffprobe, '-v', 'error', '-show_format', '-show_streams', '-show_data_hash', 'sha256', '-of', 'json', str(path)], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=120, **process_options())
+        p = subprocess.run([self.ffprobe, '-v', 'error', '-show_format', '-show_streams', '-show_data_hash', 'sha256', '-of', 'json', str(pathfit.fit_existing(path))], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=120, **process_options())
         if p.returncode: raise ValueError(p.stderr[-3000:])
         d = json.loads(p.stdout)
         duration = float(d.get('format', {}).get('duration', 0))
@@ -639,6 +639,8 @@ class Engine(QueueRuntime):
                 self._clock={'job':j,'entry':entry,'start':time.monotonic(),'base':j.get('elapsed_seconds',0),'phase':'encoding','phase_start':time.monotonic()}
                 for key in ('encode_seconds','analysis_seconds','validation_seconds','compare_seconds'):j.pop(key,None)
             try:
+                pathfit.clear_cache()
+                for r in j['sources']:r['path']=str(pathfit.fit_existing(r['path']))
                 for r in j['sources']:
                     if fingerprint(r['path']) != {k:r[k] for k in ('size','mtime_ns')}: raise ValueError('분석 이후 원본이 변경되었습니다. 다시 분석하세요.')
                 if Path(j['output']).exists(): raise ValueError('출력 파일이 이미 존재합니다. 덮어쓰지 않습니다.')

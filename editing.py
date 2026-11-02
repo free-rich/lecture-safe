@@ -1,6 +1,7 @@
 """Explicit keep ranges and non-destructive tail candidates."""
 import math, re, subprocess, threading
 from pathlib import Path
+import pathfit
 
 def apply_ranges(rows,cuts=None,require_approval=True):
     cuts=cuts or {}
@@ -53,7 +54,7 @@ def _analyze_window(ffmpeg,row,lookback,min_idle,log,stop,update,register):
     for label,prefix,filters in modes:
         if stop.is_set():raise RuntimeError('끝부분 검사 중지됨')
         stage_log=Path(str(log)+'.'+prefix)
-        command=[ffmpeg,'-hide_banner','-nostdin','-v','info',*(['-skip_frame','nokey'] if sparse and prefix=='freeze' else []),'-ss',str(offset),'-i',row['path'],'-t',str(window),*filters,'-progress','pipe:1','-nostats','-f','null','-']
+        command=[ffmpeg,'-hide_banner','-nostdin','-v','info',*(['-skip_frame','nokey'] if sparse and prefix=='freeze' else []),'-ss',str(offset),'-i',str(pathfit.fit_existing(row['path'])),'-t',str(window),*filters,'-progress','pipe:1','-nostats','-f','null','-']
         options={'creationflags':subprocess.CREATE_NO_WINDOW} if __import__('os').name=='nt' else {}
         with stage_log.open('w',encoding='utf-8') as errors:
             proc=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=errors,text=True,encoding='utf-8',errors='replace',**options);register(proc)
