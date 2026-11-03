@@ -22,21 +22,29 @@ def _nfc(text):
 
 def clear_cache():
     _cache.clear()
+    _failed.clear()
+
+
+_failed = {}   # directory -> time of the last failed listing; not retried for a short while
 
 
 def _entries(directory):
     key = str(directory)
     if key not in _cache:
-        for attempt in range(8):
+        if time.monotonic() - _failed.get(key, -1e9) < 30:
+            return None
+        for attempt in range(3):
             try:
                 _cache[key] = {_nfc(name): name for name in os.listdir(directory)}
+                _failed.pop(key, None)
                 break
             except FileNotFoundError:
                 return None
             except OSError:
-                time.sleep(0.4)   # SMB listings fail now and then (EINVAL) and work a moment later
+                time.sleep(0.3)   # SMB listings fail now and then (EINVAL) and may work a moment later
         else:
-            return None   # a failed listing is never cached
+            _failed[key] = time.monotonic()
+            return None
     return _cache[key]
 
 
