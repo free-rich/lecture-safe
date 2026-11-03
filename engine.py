@@ -291,7 +291,7 @@ class Engine(QueueRuntime):
     def scan(self, folder, output=None, exclude_completed=False):
         if not isinstance(exclude_completed,bool):raise ValueError('완료 파일 제외 옵션을 확인하세요.')
         if not str(folder).strip(): raise ValueError('입력 폴더를 지정하세요.')
-        folder = Path(folder).expanduser().resolve(strict=True)
+        folder = Path(folder).expanduser(); Path(pathfit.fit_existing(folder)).resolve(strict=True); folder = folder.resolve()
         if not folder.is_dir(): raise ValueError('입력 폴더를 지정하세요.')
         if self.root == folder or self.root.is_relative_to(folder) or folder.is_relative_to(self.root): raise ValueError('작업 상태 폴더와 입력 폴더도 분리해야 합니다.')
         if output and str(output).strip():
@@ -379,7 +379,7 @@ class Engine(QueueRuntime):
             if inp is None: raise ValueError('먼저 입력 폴더를 분석하세요.')
             self.validate_output(out,inp)
             allowed = {r['path']:r for r in self.catalog if 'error' not in r}
-            resolved = [str(Path(p).resolve(strict=True)) for p in paths]
+            resolved = [(Path(pathfit.fit_existing(p)).resolve(strict=True), str(Path(p).resolve()))[1] for p in paths]
             if any(p not in allowed for p in resolved): raise ValueError('분석한 파일만 추가할 수 있습니다.')
             if any(Path(p).is_relative_to(out) for p in resolved):raise ValueError('출력 폴더 안의 파일은 입력으로 추가할 수 없습니다. 출력 폴더를 지정한 뒤 다시 분석하세요.')
             if sample and cuts:raise ValueError('미리보기는 원본 시각 기준입니다. 구간 편집 설정을 함께 보내지 마세요.')
