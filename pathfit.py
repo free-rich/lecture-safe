@@ -80,6 +80,14 @@ def resolve(path):
         return Path(os.path.abspath(path))
 
 
+def device_of(path):
+    """st_dev of an existing path (any spelling) or None; never raises."""
+    try:
+        return os.stat(fit_existing(path)).st_dev
+    except OSError:
+        return None
+
+
 def make_dirs(path):
     """mkdir -p that never trips over a folder that exists in another spelling. Returns the real path."""
     clear_cache()

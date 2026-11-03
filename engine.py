@@ -456,7 +456,7 @@ class Engine(QueueRuntime):
             if j['estimate_at_enqueue']['known']:j['estimated_total_seconds']=j['estimate_at_enqueue']['total_seconds']
             space = self.check_space(j)
             device = out.stat().st_dev
-            reserved = sum(self.estimate_bytes(k) for k in self.jobs if k['status'] in ('pending','interrupted','encoding','validating') and Path(k['output']).parent.exists() and Path(k['output']).parent.stat().st_dev == device)
+            reserved = sum(self.estimate_bytes(k) for k in self.jobs if k['status'] in ('pending','interrupted','encoding','validating') and pathfit.device_of(Path(k['output']).parent) == device)
             if space['free'] < space['reserved_estimate'] + reserved: raise ValueError('동일 디스크의 전체 대기열을 위한 저장공간이 부족합니다.')
             j['space_estimate'] = space
             j['log'] = str(self.root/(jid+'.log'))
@@ -485,7 +485,7 @@ class Engine(QueueRuntime):
         return factor*max(int(j['duration']*(j['bitrate']*1000+audio)/8*1.3), int(sum(r['size'] for r in j['sources'])*j['duration']/sum(r['duration'] for r in j['sources'])*2))
 
     def check_space(self,j):
-        free = shutil.disk_usage(Path(j['output']).parent).free
+        free = shutil.disk_usage(pathfit.fit_existing(Path(j['output']).parent)).free
         need = self.estimate_bytes(j)+1024**3
         if free < need: raise ValueError(f'공간 부족: 예상 {need/1024**3:.2f} GiB / 여유 {free/1024**3:.2f} GiB')
         return {'free':free,'reserved_estimate':need}
@@ -590,7 +590,7 @@ class Engine(QueueRuntime):
                     if k=='speed':
                         self.progress['speed'] = v
                         current = next((j for j in self.jobs if j['id']==self.progress.get('id')), None)
-                        if current and shutil.disk_usage(Path(current['output']).parent).free < 256*1024**2: raise ValueError('여유 공간이 256 MiB 미만이므로 중단합니다.')
+                        if current and shutil.disk_usage(pathfit.fit_existing(Path(current['output']).parent)).free < 256*1024**2: raise ValueError('여유 공간이 256 MiB 미만이므로 중단합니다.')
                 if self.stop.is_set():
                     self.terminate(p); raise Stopped()
                 if stall.is_set():raise RuntimeError(f'FFmpeg 정체: {limit/60:g}분 넘게 진행이 없어 자동 중단했습니다. 로그: '+str(log))
@@ -669,8 +669,8 @@ class Engine(QueueRuntime):
                 for r in j['sources']:r['path']=str(pathfit.fit_existing(r['path']))
                 for r in j['sources']:
                     if fingerprint(r['path']) != {k:r[k] for k in ('size','mtime_ns')}: raise ValueError('분석 이후 원본이 변경되었습니다. 다시 분석하세요.')
-                if Path(j['output']).exists(): raise ValueError('출력 파일이 이미 존재합니다. 덮어쓰지 않습니다.')
-                if part.exists(): part.unlink() # only this app-owned partial, never sources
+                if Path(pathfit.fit_existing(j['output'])).exists(): raise ValueError('출력 파일이 이미 존재합니다. 덮어쓰지 않습니다.')
+                if Path(pathfit.fit_existing(part)).exists(): Path(pathfit.fit_existing(part)).unlink() # only this app-owned partial, never sources
                 self.check_space(j)
                 j.pop('error',None)
                 j['status']='encoding'; self._phase('encoding'); self.progress={'id':j['id'],'percent':0}; self.save()
