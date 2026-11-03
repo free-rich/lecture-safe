@@ -54,7 +54,13 @@ def build_status(snapshot, device, now=None, previous=None):
     elif previous:
         rate = previous.get('rate')
     remaining = max(0.0, total - done)
-    eta = round(remaining / rate) if rate and rate > 0 and remaining else (0 if not remaining else None)
+    # A rate near zero (idle gap between jobs) or a rounding remainder must not become an absurd ETA.
+    if remaining < 1:
+        eta = 0
+    elif rate and rate > 1e-3:
+        eta = min(round(remaining / rate), 30 * 86400)
+    else:
+        eta = None
     doc = dict(device=device, host=socket.gethostname(), updated=now, platform=snapshot.get('platform'),
                hold=dict(on=bool(control.get('hold')), mode=control.get('hold_mode'), reason=control.get('hold_reason'), frozen=bool(control.get('frozen'))),
                totals=dict(jobs=sum(counts.values()), counts=counts, hours_total=round(total / 3600, 2), hours_done=round(done / 3600, 2),
