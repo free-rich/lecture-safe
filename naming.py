@@ -2,6 +2,8 @@
 import re,string,unicodedata
 from pathlib import Path
 
+import pathfit
+
 def stem_for(source,template='{name}',index=1,mode='압축',extension='mkv'):
     if not isinstance(template,str) or not template.strip():raise ValueError('저장 이름 규칙을 입력하세요. 기본값은 {name}입니다.')
     if not isinstance(index,int) or not 1<=index<=1000000:raise ValueError('파일 순번 범위를 확인하세요.')
@@ -23,11 +25,28 @@ def stem_for(source,template='{name}',index=1,mode='압축',extension='mkv'):
 
 def key(name):return unicodedata.normalize('NFC',name).casefold()
 
+class _Names(set):
+    """Occupied names. ``unlisted`` is True when the folder could not be listed (a share can answer EINVAL for a
+    whole folder); names are then checked one by one with a direct stat instead."""
+    unlisted=False
+
 def occupied_names(output,reserved):
     output=Path(output)
-    occupied={key(p.name) for p in output.iterdir()} if output.exists() else set()
+    occupied=_Names()
+    try:
+        names=pathfit.list_names(output)
+    except OSError:
+        names=None;occupied.unlisted=True
+    if names is not None:occupied.update(key(name) for name in names)
     occupied.update(key(Path(p).name) for p in reserved if Path(p).parent==output)
     return occupied
+
+def _taken(output,name,occupied):
+    if key(name) in occupied:return True
+    if getattr(occupied,'unlisted',False):
+        try:return Path(pathfit.fit_existing(output/name)).exists()
+        except OSError:return True   # cannot tell: pick another name rather than risk overwriting
+    return False
 
 def allocate(output,stem,reserved,occupied=None,extension="mkv"):
     output=Path(output)
@@ -42,7 +61,7 @@ def allocate(output,stem,reserved,occupied=None,extension="mkv"):
     if occupied is None:occupied=occupied_names(output,reserved)
     for number in range(1,1000001):
         name=stem+('' if number==1 else f' ({number})')+'.'+extension
-        if not any(key(name+suffix) in occupied for suffix in ('','.partial','.segments')):
+        if not any(_taken(output,name+suffix,occupied) for suffix in ('','.partial','.segments')):
             occupied.add(key(name))
             return output/name
     raise ValueError('중복 이름이 너무 많습니다. 다른 저장 이름을 선택하세요.')

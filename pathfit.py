@@ -61,6 +61,15 @@ def fit_existing(path):
             return Path(text)
         except OSError:
             pass
+    return fit_listed(p)
+
+
+def fit_listed(path):
+    """Like fit_existing but spelled only from directory listings (each component as its parent lists it)."""
+    p = Path(path)
+    parts = p.parts
+    if not parts:
+        return p
     cur = Path(parts[0])
     for i, part in enumerate(parts[1:], 1):
         entries = _entries(cur)
@@ -78,6 +87,27 @@ def resolve(path):
         return Path(path).resolve()
     except OSError:
         return Path(os.path.abspath(path))
+
+
+def list_names(path):
+    """os.listdir that tries the folder under each Korean spelling (a share may list only one of them)
+    and retries a few times. Returns None when the folder does not exist."""
+    p = str(path)
+    spellings = list(dict.fromkeys((str(fit_listed(p)), p, unicodedata.normalize('NFD', p), unicodedata.normalize('NFC', p))))
+    error = None
+    for attempt in range(3):
+        for text in spellings:
+            try:
+                return os.listdir(text)
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                error = exc
+        if error is None:
+            return None   # every spelling was reported missing
+        time.sleep(0.5)
+        error = None
+    raise OSError(22, 'Invalid argument', p)
 
 
 def device_of(path):
