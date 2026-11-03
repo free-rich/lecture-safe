@@ -54,6 +54,13 @@ def fit_existing(path):
     parts = p.parts
     if not parts:
         return p
+    # Cheapest first: a spelling that opens directly needs no (flaky) directory listing.
+    for text in (str(p), unicodedata.normalize('NFD', str(p)), unicodedata.normalize('NFC', str(p))):
+        try:
+            os.stat(text)
+            return Path(text)
+        except OSError:
+            pass
     cur = Path(parts[0])
     for i, part in enumerate(parts[1:], 1):
         entries = _entries(cur)
