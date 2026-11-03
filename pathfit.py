@@ -78,23 +78,37 @@ def make_dirs(path):
     parts = p.parts
     cur = Path(parts[0])
     for part in parts[1:]:
-        entries = _entries(cur)
-        real = entries.get(_nfc(part)) if entries is not None else None
-        if real is None:
-            nxt = cur / part
-            try:
-                nxt.mkdir()
-            except FileExistsError:
-                pass
-            _cache.pop(str(cur), None)
+        spellings = list(dict.fromkeys((part, unicodedata.normalize('NFD', part), _nfc(part))))
+        found = next((cur / s for s in spellings if _is_dir(cur / s)), None)   # no listing needed
+        if found is None:
             entries = _entries(cur)
             real = entries.get(_nfc(part)) if entries is not None else None
-            if real is None:
-                if not nxt.is_dir():
-                    raise FileExistsError(f'폴더를 만들 수 없습니다: {nxt}')
-                real = part   # e.g. a case-insensitive match the listing spelling cannot express
-        nxt = cur / real
-        if not nxt.is_dir():
-            raise FileExistsError(f'폴더가 아닌 항목이 있습니다: {nxt}')
-        cur = nxt
+            if real is not None:
+                found = cur / real
+        if found is None:
+            error = None
+            for s in spellings:
+                nxt = cur / s
+                try:
+                    nxt.mkdir()
+                except FileExistsError:
+                    pass
+                except OSError as exc:   # a share that only accepts the other spelling answers EINVAL
+                    error = exc
+                    continue
+                if _is_dir(nxt):
+                    found = nxt
+                    break
+            if found is None:
+                raise error or FileExistsError(f'폴더를 만들 수 없습니다: {cur / part}')
+        if not _is_dir(found):
+            raise FileExistsError(f'폴더가 아닌 항목이 있습니다: {found}')
+        cur = found
     return cur
+
+
+def _is_dir(path):
+    try:
+        return os.path.isdir(path)
+    except OSError:
+        return False
