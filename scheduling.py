@@ -18,7 +18,7 @@ OPTIONS = {'encoder', 'bitrate', 'crf', 'preset', 'prores_profile', 'audio_mode'
 
 def identity(path):
     Path(pathfit.fit_existing(path)).resolve(strict=True)
-    p = Path(path).resolve()
+    p = pathfit.resolve(path)
     st = Path(pathfit.fit_existing(path)).stat()
     return {'path': str(p), 'size': st.st_size, 'mtime_ns': st.st_mtime_ns}
 
@@ -79,7 +79,7 @@ class Scheduler:
     def create(self, name='', folders=None, files=None, output='', options=None, mode='manual', at=None, auto_start=False, settle_seconds=120, custom_merge=False, group_ids=None, grouping='date', normalize=False, tail_policy='off', preserve_tree=True, run_now=False):
         if mode not in ('manual', 'once', 'watch'): raise ValueError('예약 유형을 선택하세요.')
         folders = [str(Path(p).expanduser().resolve(strict=True)) for p in (folders or [])]
-        files = [(Path(pathfit.fit_existing(Path(p).expanduser())).resolve(strict=True), str(Path(p).expanduser().resolve()))[1] for p in (files or [])]
+        files = [(Path(pathfit.fit_existing(Path(p).expanduser())).resolve(strict=True), str(pathfit.resolve(Path(p).expanduser())))[1] for p in (files or [])]
         if custom_merge and (folders or len(files)<2): raise ValueError('순서 지정 병합 후보는 개별 파일 2개 이상만 지정하세요. 폴더 입력은 비우세요.')
         group_ids=list(dict.fromkeys(group_ids or []))
         for gid in group_ids:self.library.find(gid)
@@ -91,7 +91,7 @@ class Scheduler:
         if len(set(folders + files)) != len(folders + files): raise ValueError('입력 경로가 중복됩니다.')
         if any(not Path(p).is_dir() for p in folders) or any(not Path(p).is_file() or Path(p).suffix.lower() not in EXTENSIONS for p in files): raise ValueError('영상 파일/폴더 경로를 확인하세요.')
         if not str(output).strip(): raise ValueError('출력 폴더를 지정하세요.')
-        out = Path(output).expanduser().resolve()
+        out = pathfit.resolve(Path(output).expanduser())
         for p in folders + [str(Path(f).parent) for f in files]+[str(Path(r['path']).parent) for gid in group_ids for r in self.library.find(gid)['files']]:
             inp = Path(p)
             if inp == self.engine.root or inp.is_relative_to(self.engine.root) or self.engine.root.is_relative_to(inp): raise ValueError('실행 상태 폴더와 입력을 분리하세요.')
@@ -232,13 +232,13 @@ class Scheduler:
             if not Path(folder).is_dir(): raise ValueError('입력 폴더를 찾을 수 없습니다: '+folder)
             def onerror(error): raise error
             for base, dirs, files in os.walk(folder, followlinks=False, onerror=onerror):
-                dirs[:] = sorted(d for d in dirs if not excluded((Path(base)/d).resolve()))
+                dirs[:] = sorted(d for d in dirs if not excluded(pathfit.resolve(Path(base)/d)))
                 for name in files:
-                    p = (Path(base)/name).resolve()
+                    p = pathfit.resolve(Path(base)/name)
                     if p.suffix.lower() in EXTENSIONS and not excluded(p): found.add(str(p))
         for name in s['files']:
             Path(pathfit.fit_existing(name)).resolve(strict=True)
-            p = Path(name).resolve()
+            p = pathfit.resolve(name)
             if not excluded(p): found.add(str(p))
         def natural(p):return [int(x) if x.isdigit() else x.casefold() for x in re.split(r"(\d+)",p)]
         return sorted(found,key=natural)
@@ -303,6 +303,17 @@ class Scheduler:
         s.update(last_scan=now, requested=False, message=f'새 파일 {len(fresh)}개 · 이전 등록 제외 {len(excluded)}개 · 병합 후보는 승인 필요')
         if s['mode'] == 'once': s['scanned_once'] = True
         self.save()
+
+    def enqueue_group_retrying(self, s, g, attempts=4):
+        """Share errors (EINVAL/EIO) come and go within seconds; retry before marking the group failed."""
+        for attempt in range(attempts):
+            try:
+                return self.enqueue_group(s, g)
+            except OSError as error:
+                if error.errno not in (5, 22) or attempt == attempts - 1 or self.stop.is_set() or self.pause_requested.is_set():
+                    raise
+                pathfit.clear_cache()
+                time.sleep(5 * (attempt + 1))
 
     def enqueue_group(self, s, g):
         rows = g['files']
@@ -375,7 +386,7 @@ class Scheduler:
                             if self.stop.is_set() or self.pause_requested.is_set():break
                             if g['status'] == 'approved':
                                 try:
-                                    ids.extend(self.enqueue_group(s, g))
+                                    ids.extend(self.enqueue_group_retrying(s, g))
                                     if ids and s['auto_start'] and len(ids)>=getattr(self.engine,'max_parallel',1):break
                                 except Exception as e: g.update(status='failed', error=str(e)); self.save()
                         # Resume only never-started scheduled jobs. User-interrupted jobs require manual resume.

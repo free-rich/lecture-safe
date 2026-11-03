@@ -105,10 +105,10 @@ class Engine(QueueRuntime):
 
     def estimate_selection(self,paths,encoder=None,bitrate=None,crf=None,audio_mode='preserve',merge=False,normalize=False,cuts=None,gpu_index=None,output=None,preset=None,prores_profile=2):
         with self.lock:
-            paths=[str(Path(p).resolve()) for p in paths]
+            paths=[str(pathfit.resolve(p)) for p in paths]
             rows={r['path']:r for r in self.catalog if 'error' not in r}
             if any(p not in rows for p in paths):raise ValueError('분석한 파일을 선택하세요.')
-            sources=apply_ranges([rows[p] for p in dict.fromkeys(paths)],{str(Path(k).resolve()):v for k,v in (cuts or {}).items()},require_approval=False)
+            sources=apply_ranges([rows[p] for p in dict.fromkeys(paths)],{str(pathfit.resolve(k)):v for k,v in (cuts or {}).items()},require_approval=False)
             groups=[sources] if merge and sources else [[r] for r in sources]
             encoder=encoder or ('hevc_videotoolbox' if sys.platform=='darwin' else 'libx265')
             selected_opts=codec_settings(encoder,bitrate,crf,preset,prores_profile)
@@ -146,7 +146,7 @@ class Engine(QueueRuntime):
         duration = float(d.get('format', {}).get('duration', 0))
         if not math.isfinite(duration) or duration <= 0: raise ValueError('유효한 전체 길이가 없습니다.')
         if not any(s['codec_type'] == 'video' and not s.get('disposition', {}).get('attached_pic') for s in d['streams']): raise ValueError('영상 스트림이 없습니다.')
-        return {'source_device':str(Path(pathfit.fit_existing(path)).stat().st_dev),'path': str(Path(path).resolve()), 'duration': duration, 'streams': d['streams'], **fingerprint(path)}
+        return {'source_device':str(Path(pathfit.fit_existing(path)).stat().st_dev),'path': str(pathfit.resolve(path)), 'duration': duration, 'streams': d['streams'], **fingerprint(path)}
 
     def capabilities(self):
         p = subprocess.run([self.ffmpeg, '-hide_banner', '-encoders'], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=20, **process_options())
@@ -208,7 +208,7 @@ class Engine(QueueRuntime):
         return result
 
     def analyze_tail(self,path,lookback=600,min_idle=60,_batch=False):
-        path=str(Path(path).resolve())
+        path=str(pathfit.resolve(path))
         row=next((r for r in self.catalog if r['path']==path and 'error' not in r),None)
         if row is None:raise ValueError('분석한 파일만 검사할 수 있습니다.')
         lookback=float(lookback);min_idle=float(min_idle)
@@ -231,7 +231,7 @@ class Engine(QueueRuntime):
 
     def analyze_tails(self,paths,lookback=600,min_idle=60,auto_apply=False,unchecked_only=True):
         if not isinstance(paths,list) or not paths:raise ValueError('검사할 파일을 선택하세요.')
-        paths=list(dict.fromkeys(str(Path(p).resolve()) for p in paths))
+        paths=list(dict.fromkeys(str(pathfit.resolve(p)) for p in paths))
         rows={r['path']:r for r in self.catalog if 'error' not in r}
         if any(p not in rows for p in paths):raise ValueError('분석한 파일만 검사할 수 있습니다.')
         lookback=float(lookback);min_idle=float(min_idle)
@@ -291,18 +291,18 @@ class Engine(QueueRuntime):
     def scan(self, folder, output=None, exclude_completed=False):
         if not isinstance(exclude_completed,bool):raise ValueError('완료 파일 제외 옵션을 확인하세요.')
         if not str(folder).strip(): raise ValueError('입력 폴더를 지정하세요.')
-        folder = Path(folder).expanduser(); Path(pathfit.fit_existing(folder)).resolve(strict=True); folder = folder.resolve()
+        folder = Path(folder).expanduser(); Path(pathfit.fit_existing(folder)).resolve(strict=True); folder = pathfit.resolve(folder)
         if not folder.is_dir(): raise ValueError('입력 폴더를 지정하세요.')
         if self.root == folder or self.root.is_relative_to(folder) or folder.is_relative_to(self.root): raise ValueError('작업 상태 폴더와 입력 폴더도 분리해야 합니다.')
         if output and str(output).strip():
-            out=Path(output).expanduser().resolve()
+            out=pathfit.resolve(Path(output).expanduser())
             self.validate_output(out,folder)
             self.remember_output(out)
-        exclusions={Path(p).resolve() for p in self.output_folders}
-        exclusions.update(Path(j['output']).resolve().parent for j in self.jobs)
+        exclusions={pathfit.resolve(p) for p in self.output_folders}
+        exclusions.update(pathfit.resolve(j['output']).parent for j in self.jobs)
         exclusions={p for p in exclusions if p!=folder and p.is_relative_to(folder)}
         def excluded(p):
-            resolved=p.resolve()
+            resolved=pathfit.resolve(p)
             return any(resolved==out or resolved.is_relative_to(out) for out in exclusions)
         files=[]
         for parent,dirs,names in os.walk(folder,followlinks=False):
@@ -343,13 +343,13 @@ class Engine(QueueRuntime):
     def output_names(self,paths,output,name_template='{name}',merge=False,encoder=None):
         with self.lock:
             if not paths or len(paths)!=len(set(paths)):raise ValueError('파일을 선택하세요.')
-            out=Path(output).expanduser().resolve()
+            out=pathfit.resolve(Path(output).expanduser())
             if not str(output).strip():raise ValueError('출력 폴더를 지정하세요.')
             inp=getattr(self,'input_root',None)
             if inp is None:raise ValueError('먼저 입력 폴더를 분석하세요.')
             self.validate_output(out,inp)
             allowed={r['path'] for r in self.catalog if 'error' not in r}
-            resolved=[str(Path(p).resolve()) for p in paths]
+            resolved=[str(pathfit.resolve(p)) for p in paths]
             if any(p not in allowed for p in resolved):raise ValueError('분석한 파일만 선택하세요.')
             reserved=[Path(j['output']) for j in self.jobs]
             extension=codec_spec(encoder or 'libx265')['extension']
@@ -375,15 +375,15 @@ class Engine(QueueRuntime):
             if not paths or len(paths) != len(set(paths)): raise ValueError('빈 목록 또는 중복 파일')
             if len(paths)>1 and approved is not True: raise ValueError('순서를 확인하고 병합을 수동 승인해야 합니다.')
             if not str(output).strip(): raise ValueError('출력 폴더를 지정하세요.')
-            out = Path(output).expanduser().resolve(); inp = getattr(self, 'input_root', None)
+            out = pathfit.resolve(Path(output).expanduser()); inp = getattr(self, 'input_root', None)
             if inp is None: raise ValueError('먼저 입력 폴더를 분석하세요.')
             self.validate_output(out,inp)
             allowed = {r['path']:r for r in self.catalog if 'error' not in r}
-            resolved = [(Path(pathfit.fit_existing(p)).resolve(strict=True), str(Path(p).resolve()))[1] for p in paths]
+            resolved = [(Path(pathfit.fit_existing(p)).resolve(strict=True), str(pathfit.resolve(p)))[1] for p in paths]
             if any(p not in allowed for p in resolved): raise ValueError('분석한 파일만 추가할 수 있습니다.')
             if any(Path(p).is_relative_to(out) for p in resolved):raise ValueError('출력 폴더 안의 파일은 입력으로 추가할 수 없습니다. 출력 폴더를 지정한 뒤 다시 분석하세요.')
             if sample and cuts:raise ValueError('미리보기는 원본 시각 기준입니다. 구간 편집 설정을 함께 보내지 마세요.')
-            rows = apply_ranges([self.probe(p) for p in resolved],{str(Path(k).resolve()):v for k,v in (cuts or {}).items()})
+            rows = apply_ranges([self.probe(p) for p in resolved],{str(pathfit.resolve(k)):v for k,v in (cuts or {}).items()})
             trimmed=any('trim_start' in r for r in rows)
             if trimmed and any(any(t['codec_type'] not in ('video','audio') for t in r['streams']) for r in rows):raise ValueError('구간 편집은 영상/오디오 구성만 지원합니다. 자막/첨부 트랙이 있는 원본은 별도 보존하세요.')
             prefix_copy=(strategy in ('smart','copy') and smart.can_copy(self,dict(sources=rows,audio_mode=audio_mode,strategy=strategy)))

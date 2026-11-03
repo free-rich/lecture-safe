@@ -71,6 +71,15 @@ def fit_existing(path):
     return cur
 
 
+def resolve(path):
+    """Path.resolve() that keeps the caller's spelling and never raises: a share that only knows the other
+    Korean spelling answers EINVAL to lstat instead of ENOENT, which makes os.path.realpath raise."""
+    try:
+        return Path(path).resolve()
+    except OSError:
+        return Path(os.path.abspath(path))
+
+
 def make_dirs(path):
     """mkdir -p that never trips over a folder that exists in another spelling. Returns the real path."""
     clear_cache()
