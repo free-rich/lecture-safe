@@ -239,3 +239,5 @@ The manual chapter mixed-schedule demonstrates one individual source and two exp
 - `strategy='copy'` accepts approved tail cuts (start must be 0). The cut is done inside the concat step with `outpoint`, so MP4 and MKV inputs are never mixed (mixed time bases broke concat timestamps). It may drop the last few reordered frames at a cut.
 
 Second launch: when the instance guard is held, `desktop.py` only checks that the running instance answers and exits. It does not open the default browser, so the native window stays the only control surface on a queue. Set `LECTURE_SAFE_OPEN_BROWSER=1` to restore the old behavior.
+
+Stall watchdog: `Engine.run_process` watches the FFmpeg `-progress` output. FFmpeg prints about twice a second, so 10 minutes without any line (default; `LECTURE_SAFE_STALL_SECONDS`, 0 disables) means a hung encoder or decoder. The process is terminated, `STALL` is written to the job log and the job fails with a 'FFmpeg 정체' message so the queue continues; retry is manual. Time frozen by the whole-queue pause or while stopping does not count. A real hang at 99.9% once blocked a queue for four hours.

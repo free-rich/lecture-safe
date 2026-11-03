@@ -558,8 +558,25 @@ class Engine(QueueRuntime):
                 if getattr(self,'_frozen',False):
                     from suspend import suspend_process; suspend_process(p.pid)
             values = {};process_started=time.monotonic();checkpoint=process_started
+            # Watchdog: -progress prints about twice a second even for slow work, so minutes of silence mean
+            # the encoder or decoder is hung (seen once on NVENC at 99.9% for 4 hours, blocking the whole queue).
+            # Time spent frozen by the whole-queue pause or waiting for a stop does not count.
+            stall=threading.Event();alive=[time.monotonic()];done=threading.Event()
+            limit=self.stall_seconds()
+            def watchdog():
+                while not done.wait(min(5,max(.05,limit/4))):
+                    now=time.monotonic()
+                    if getattr(self,'_frozen',False) or self.stop.is_set() or p.poll() is not None: alive[0]=now;continue
+                    if now-alive[0]>limit:
+                        stall.set()
+                        try:
+                            with log.open('a',encoding='utf-8') as note:note.write(f'\nSTALL {limit:.0f}초 동안 FFmpeg 진행 출력이 없어 자동 중단합니다.\n')
+                        except OSError:pass
+                        self.terminate(p);return
+            threading.Thread(target=watchdog,daemon=True).start()
             try:
                 for line in p.stdout:
+                    alive[0]=time.monotonic()
                     if self.stop.is_set(): break
                     k,_,v = line.strip().partition('=')
                     values[k] = v
@@ -576,11 +593,20 @@ class Engine(QueueRuntime):
                         if current and shutil.disk_usage(Path(current['output']).parent).free < 256*1024**2: raise ValueError('여유 공간이 256 MiB 미만이므로 중단합니다.')
                 if self.stop.is_set():
                     self.terminate(p); raise Stopped()
+                if stall.is_set():raise RuntimeError(f'FFmpeg 정체: {limit/60:g}분 넘게 진행이 없어 자동 중단했습니다. 로그: '+str(log))
                 if p.wait(): raise RuntimeError('FFmpeg 실패. 로그: '+str(log))
                 return values
             finally:
+                done.set()
                 if p.poll() is None: self.terminate(p)
                 p.stdout.close(); self.proc = None
+
+    @staticmethod
+    def stall_seconds():
+        # Default 10 minutes; LECTURE_SAFE_STALL_SECONDS overrides it (0 turns the watchdog off).
+        try:value=float(os.environ.get('LECTURE_SAFE_STALL_SECONDS','600'))
+        except ValueError:value=600.0
+        return value if value>0 else 1e12
 
     @staticmethod
     def terminate(p):
