@@ -385,3 +385,12 @@ class Safety(unittest.TestCase):
         with self.assertRaises(ValueError): self.e.enqueue([str(self.a),str(self.a)],self.out,approved=True)
 
 if __name__=='__main__': unittest.main(verbosity=2)
+
+
+def test_expected_dims_accepts_rotated_phone_clip():
+    from engine import Engine
+    rotated = {'width': 1920, 'height': 1080, 'side_data_list': [{'side_data_type': 'Display Matrix', 'rotation': -90}]}
+    plain = {'width': 1920, 'height': 1080}
+    assert (1080, 1920) in Engine.expected_dims(rotated)
+    assert (1920, 1080) in Engine.expected_dims(rotated)
+    assert Engine.expected_dims(plain) == {(1920, 1080)}

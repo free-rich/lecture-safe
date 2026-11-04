@@ -640,6 +640,17 @@ class Engine(QueueRuntime):
         try: p.wait(timeout=5)
         except subprocess.TimeoutExpired: p.kill(); p.wait()
 
+    @staticmethod
+    def expected_dims(stream):
+        """Phone clips store 1920x1080 plus a -90/90 rotation flag; re-encoding applies it, so the result may be 1080x1920."""
+        w,h=stream.get('width'),stream.get('height')
+        dims={(w,h)}
+        for d in stream.get('side_data_list') or []:
+            try:
+                if 'rotation' in d and abs(int(float(d['rotation'])))%180==90:dims.add((h,w))
+            except (TypeError,ValueError):pass
+        return dims
+
     def validate(self,j,path,log):
         info = self.probe(path); src = j.get('expected') or j['sources'][0]
         if abs(info['duration']-j['duration'])>max(1.0,len(j['sources'])*0.25): raise ValueError('전체 길이 검증 실패')
@@ -647,7 +658,7 @@ class Engine(QueueRuntime):
         for a,b in zip(src['streams'],info['streams']):
             if a['codec_type']!=b['codec_type']: raise ValueError('스트림 순서/유형 검증 실패')
             if a['codec_type']=='video':
-                if b['codec_name']!=(a['codec_name'] if j.get('smart',{}).get('action') in ('copy','hybrid') else codec_spec(j['encoder'])['codec']) or (a['width'],a['height'])!=(b['width'],b['height']): raise ValueError('선택 코덱/해상도 검증 실패')
+                if b['codec_name']!=(a['codec_name'] if j.get('smart',{}).get('action') in ('copy','hybrid') else codec_spec(j['encoder'])['codec']) or (b['width'],b['height']) not in self.expected_dims(a): raise ValueError('선택 코덱/해상도 검증 실패')
             elif a['codec_type']=='audio' and (a.get('channels'),a.get('sample_rate')) != (b.get('channels'),b.get('sample_rate')): raise ValueError('오디오 채널/샘플레이트 검증 실패')
             elif ('aac' if j['sample'] and a['codec_type']=='audio' and codec_spec(j['encoder'])['codec']!='prores' else a['codec_name'])!=b['codec_name']: raise ValueError('보존 스트림 코덱 검증 실패')
         decoded = self.run_process([self.ffmpeg,'-hide_banner','-nostdin','-v','error','-xerror','-err_detect','explode','-i',str(path),'-map','0:v','-map','0:a?','-progress','pipe:1','-nostats','-f','null','-'],log,j['duration'])
