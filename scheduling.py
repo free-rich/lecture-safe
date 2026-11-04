@@ -1,4 +1,5 @@
 """Durable local schedules. Watchers propose merges; only explicit ordered approval enqueues them."""
+import sys
 import copy
 import hashlib
 import json
@@ -346,12 +347,26 @@ class Scheduler:
                         self.save();return []
                     g['tail_cuts']=result.get('cuts',{});g['tail_approved']=True
                 cuts=copy.deepcopy(g.get('tail_cuts',{}));cuts.update(options['cuts']);options['cuts']=cuts
-                batches = [rows] if g.get('merge') else [[r] for r in rows]
+                check = getattr(engine, 'is_portrait', None)
+                portrait = {r['path'] for r, info in zip(rows, engine.catalog) if check and check(info)}
+                if portrait:
+                    g['portrait'] = sorted(portrait)
+                    if '세로영상' not in g['label']:g['label'] += ' · 세로영상 ' + str(len(portrait)) + '개 · 복사'
+                    self.save()
+                landscape = [r for r in rows if r['path'] not in portrait]
+                if g.get('merge'):batches = ([landscape] if landscape else []) + [[r] for r in rows if r['path'] in portrait]
+                else:batches = [[r] for r in rows]
                 for i, batch in enumerate(batches):
                     # Partial successful batches remain durable if a later file fails.
                     if any(key(r) in self.data['ledger'] for r in batch): continue
                     origin = {'schedule_id': s['id'], 'schedule_name': s['name'], 'group_id': g['id'], 'files': batch}
                     batch_options=copy.deepcopy(options);batch_paths={r['path'] for r in batch}
+                    is_portrait=bool(batch_paths & portrait)
+                    if is_portrait:
+                        # Upright phone video: keep the original streams (no re-encode), never merged.
+                        for k in ('crf','bitrate','preset','sample'):batch_options.pop(k,None)
+                        batch_options.update(encoder='hevc_videotoolbox' if sys.platform=='darwin' else 'hevc_nvenc',strategy='copy',audio_mode='preserve')
+                        origin['portrait']=True
                     batch_options['cuts']={p:c for p,c in cuts.items() if p in batch_paths}
                     output=Path(g.get('output') or s['output'])
                     if s.get('preserve_tree') and s['folders'] and not g.get('output'):
@@ -359,7 +374,7 @@ class Scheduler:
                             if Path(batch[0]['path']).parent.is_relative_to(Path(root)):
                                 if len(s['folders'])>1:output=output/Path(root).name
                                 output=output/Path(batch[0]['path']).parent.relative_to(Path(root));break
-                    j = engine.enqueue(paths=[r['path'] for r in batch], output=str(output), approved=g.get('merge') is True, normalize=g.get('normalize') is True and len(batch)>1, name_index=i+1, schedule_origin=origin, **batch_options)
+                    j = engine.enqueue(paths=[r['path'] for r in batch], output=str(output), approved=g.get('merge') is True and not is_portrait and len(batch)>1, normalize=g.get('normalize') is True and len(batch)>1 and not is_portrait, name_index=i+1, schedule_origin=origin, **batch_options)
                     jobs.append(j['id'])
                     for r in batch: self.data['ledger'][key(r)] = {'job_id':j['id'],'file':r}
                     g.setdefault('jobs', []).append(j['id']); self.save()

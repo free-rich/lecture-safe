@@ -641,6 +641,22 @@ class Engine(QueueRuntime):
         except subprocess.TimeoutExpired: p.kill(); p.wait()
 
     @staticmethod
+    def is_portrait(info):
+        """True for phone clips shot upright: displayed height greater than width (rotation flag taken into account)."""
+        for stream in (info or {}).get('streams', []):
+            if stream.get('codec_type') != 'video' or not stream.get('width') or not stream.get('height'):
+                continue
+            w, h = stream['width'], stream['height']
+            for d in stream.get('side_data_list') or []:
+                try:
+                    if 'rotation' in d and abs(int(float(d['rotation']))) % 180 == 90:
+                        w, h = h, w
+                except (TypeError, ValueError):
+                    pass
+            return h > w
+        return False
+
+    @staticmethod
     def expected_dims(stream):
         """Phone clips store 1920x1080 plus a -90/90 rotation flag; re-encoding applies it, so the result may be 1080x1920."""
         w,h=stream.get('width'),stream.get('height')

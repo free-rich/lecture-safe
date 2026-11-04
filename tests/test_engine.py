@@ -394,3 +394,12 @@ def test_expected_dims_accepts_rotated_phone_clip():
     assert (1080, 1920) in Engine.expected_dims(rotated)
     assert (1920, 1080) in Engine.expected_dims(rotated)
     assert Engine.expected_dims(plain) == {(1920, 1080)}
+
+
+def test_is_portrait_uses_rotation_flag():
+    from engine import Engine
+    flagged = {'streams': [{'codec_type': 'video', 'width': 1920, 'height': 1080, 'side_data_list': [{'rotation': -90}]}]}
+    upright = {'streams': [{'codec_type': 'video', 'width': 1080, 'height': 1920}]}
+    wide = {'streams': [{'codec_type': 'video', 'width': 1920, 'height': 1080}]}
+    assert Engine.is_portrait(flagged) and Engine.is_portrait(upright)
+    assert not Engine.is_portrait(wide) and not Engine.is_portrait({})
