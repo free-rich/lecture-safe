@@ -82,6 +82,36 @@ def _size(text):
         return None, None
 
 
+DRIVE_PRIORITY = 'EFHIJK'
+SKIP_NAMES = ('.ds_store', 'thumbs.db', 'desktop.ini')
+
+
+def is_junk(path):
+    """macOS resource forks (``._name``) and folder metadata are not videos; converting them only fails."""
+    name = Path(str(path).replace('\\', '/')).name.lower()
+    return name.startswith('._') or name in SKIP_NAMES
+
+
+def _drive_rank(path):
+    letter = str(path)[:1].upper()
+    return DRIVE_PRIORITY.index(letter) if str(path)[1:2] == ':' and letter in DRIVE_PRIORITY else len(DRIVE_PRIORITY)
+
+
+def dedupe_copies(rows, key_path):
+    """Keep one row per file name for rows that share an output folder (the same recording copied to several drives).
+
+    The copy on the earliest drive in DRIVE_PRIORITY wins. Returns (kept rows, dropped rows).
+    """
+    best = OrderedDict()
+    for row in rows:
+        name = Path(str(key_path(row)).replace('\\', '/')).name.casefold()
+        old = best.get(name)
+        if old is None or _drive_rank(key_path(row)) < _drive_rank(key_path(old)):
+            best[name] = row
+    kept_ids = {id(r) for r in best.values()}
+    return [r for r in rows if id(r) in kept_ids], [r for r in rows if id(r) not in kept_ids]
+
+
 def build(rows, batches=None, path_map=None, config=None):
     """Return {'clusters': [...], 'summary': {...}} without touching any file."""
     pathfit.clear_cache()
@@ -91,12 +121,15 @@ def build(rows, batches=None, path_map=None, config=None):
         batch = int(row['배치'])
         if wanted is not None and batch not in wanted:
             continue
+        if is_junk(row['원본경로']):
+            continue
         out = map_path(row['출력폴더'], path_map)
         if path_map:
             out = fit_unicode(out)
         by_lecture.setdefault((batch, out), dict(category=row['카테고리'], lecture=row['강의'], rows=[]))['rows'].append(row)
     clusters = []
     for (batch, out), group in by_lecture.items():
+        group['rows'], _ = dedupe_copies(group['rows'], lambda r: r['원본경로'])
         items = []
         low_of = {}
         for row in group['rows']:
@@ -179,7 +212,49 @@ def apply(scheduler, plan, device='pc', audio_mode='mono', options=None, run_now
             per_batch.setdefault(c['batch'], []).append(('merge', c))
     for (batch, out, low), items in singles.items():
         per_batch.setdefault(batch, []).append(('single', (out, items, low)))
-    created = dict(schedules=[], groups=0, approved_merges=0, review_merges=0, single_files=0, copied_groups=0)
+    created = dict(schedules=[], groups=0, approved_merges=0, review_merges=0, single_files=0, copied_groups=0, skipped_registered=0)
+    registered = registered_paths(scheduler)
+    for batch in list(per_batch):
+        kept = []
+        for kind, payload in per_batch[batch]:
+            files = payload['files'] if kind == 'merge' else [p for item in payload[1] for p in item['files']]
+            if any(_norm(f) in registered for f in files):
+                created['skipped_registered'] += len(files)      # a file is registered once; a person resolves partial overlaps
+                continue
+            kept.append((kind, payload))
+        if kept:
+            per_batch[batch] = kept
+        else:
+            del per_batch[batch]
+    made_groups, made_schedules = [], []
+    try:
+        _apply_batches(scheduler, per_batch, created, opts, copy_opts, tail_policy, run_now, made_groups, made_schedules)
+    except Exception:
+        for sid in made_schedules:
+            try:
+                scheduler.action('remove', sid=sid)
+            except Exception:
+                pass
+        for gid in made_groups:
+            try:
+                scheduler.library.remove(gid)
+            except Exception:
+                pass
+        raise
+    return created
+
+
+def registered_paths(scheduler):
+    """Paths of every library group that a schedule still references (these must not be registered twice)."""
+    used = {gid for s in scheduler.data.get('schedules', []) for gid in s.get('group_ids', [])}
+    return {_norm(r['path']) for g in scheduler.data.get('library', []) if g['id'] in used for r in g['files']}
+
+
+def _norm(path):
+    return unicodedata.normalize('NFC', str(path)).replace('/', '\\').lower()
+
+
+def _apply_batches(scheduler, per_batch, created, opts, copy_opts, tail_policy, run_now, made_groups, made_schedules):
     for batch in sorted(per_batch):
         ids, outputs = [], []
         for kind, payload in per_batch[batch]:
@@ -200,11 +275,12 @@ def apply(scheduler, plan, device='pc', audio_mode='mono', options=None, run_now
                 created['single_files'] += len(files)
                 outputs.append(out)
             ids.append(group['id'])
+            made_groups.append(group['id'])
             created['groups'] += 1
         root = os.path.commonpath([str(Path(o)) for o in outputs]) if outputs else ''
         # Group options are complete; schedule-level options are merged underneath them, so keeping
         # opts here would leak a CQ/q:v value into copy groups (hevc_videotoolbox rejects crf 55).
         schedule = scheduler.create(name=f'배치 {batch}', group_ids=ids, output=root, options={}, mode='manual',
                                     preserve_tree=False, run_now=run_now is True, tail_policy=tail_policy)
+        made_schedules.append(schedule['id'])
         created['schedules'].append(schedule['id'])
-    return created

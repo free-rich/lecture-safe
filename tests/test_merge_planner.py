@@ -113,6 +113,42 @@ class ImportTests(unittest.TestCase):
         self.assertTrue(all(g['options']['encoder'] == 'hevc_quality_videotoolbox' for g in lib))
         self.assertEqual(len(created['schedules']), 1)
 
+    def test_macos_metadata_files_are_never_planned(self):
+        rows = self.rows + [dict(self.rows[0], 원본경로=str(self.src/'._2022-12-25 10-00-00.mkv')),
+                            dict(self.rows[0], 원본경로=str(self.src/'.DS_Store'))]
+        plan = plan_import.build(rows)
+        names = [Path(f).name for c in plan['clusters'] for f in c['files']]
+        self.assertFalse([n for n in names if n.startswith('._') or n == '.DS_Store'])
+        self.assertEqual(plan['summary']['files'], 5)
+
+    def test_same_recording_on_several_drives_is_planned_once(self):
+        a = dict(self.rows[2], 원본경로='K:\\보관\\2022-12-25 10-00-00.mkv')
+        b = dict(self.rows[2], 원본경로='E:\\강의\\2022-12-25 10-00-00.mkv')
+        kept, dropped = plan_import.dedupe_copies([a, b], lambda r: r['원본경로'])
+        self.assertEqual([r['원본경로'][0] for r in kept], ['E'])
+        self.assertEqual(len(dropped), 1)
+
+    def test_files_already_in_a_schedule_are_registered_once(self):
+        sched = Scheduler(FakeEngine(self.base/'state'), threading.Lock(), clock=lambda: 2_000_000_000)
+        plan = plan_import.build(plan_import.load_rows(self.csv))
+        first = plan_import.apply(sched, plan, device='pc')
+        again = plan_import.apply(sched, plan, device='pc')
+        self.assertEqual(len(again['schedules']), 0)
+        self.assertEqual(again['groups'], 0)
+        self.assertEqual(again['skipped_registered'], 5)
+        self.assertEqual(len(sched.data['schedules']), len(first['schedules']))
+
+    def test_failed_import_leaves_no_partial_groups(self):
+        sched = Scheduler(FakeEngine(self.base/'state'), threading.Lock(), clock=lambda: 2_000_000_000)
+        plan = plan_import.build(plan_import.load_rows(self.csv))
+        real = sched.create
+        sched.create = lambda **kw: (_ for _ in ()).throw(ValueError('boom'))
+        with self.assertRaises(ValueError):
+            plan_import.apply(sched, plan, device='pc')
+        sched.create = real
+        self.assertEqual(sched.data['library'], [])
+        self.assertEqual(sched.data['schedules'], [])
+
     def test_path_map_for_mac(self):
         self.assertEqual(plan_import.map_path('H:\\강의\\a.mkv', [('H:\\', '/Volumes/H/')]), '/Volumes/H/강의/a.mkv')
         pairs = [['H:\\', '/Volumes/H/'], ['F:\\', '/Volumes/F/']]   # JSON lists from the dashboard
