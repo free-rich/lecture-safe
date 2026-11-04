@@ -403,7 +403,11 @@ class Scheduler:
                                 try:
                                     ids.extend(self.enqueue_group_retrying(s, g))
                                     if ids and s['auto_start'] and len(ids)>=getattr(self.engine,'max_parallel',1):break
-                                except Exception as e: g.update(status='failed', error=str(e)); self.save()
+                                except Exception as e:
+                                    # Tail check refused because an encode just started: not a real failure, retry next idle tick.
+                                    if str(e)=='인코딩 완료 후 검사하세요.':g.update(status='approved');g.pop('error',None)
+                                    else:g.update(status='failed', error=str(e))
+                                    self.save()
                         # Resume only never-started scheduled jobs. User-interrupted jobs require manual resume.
                         if s['auto_start'] and not getattr(self.engine,'queue_paused',False) and not self.pause_requested.is_set() and not self.stop.is_set():
                             ids = [j['id'] for j in self.engine.jobs if j.get('schedule_origin', {}).get('schedule_id') == s['id'] and j['status'] == 'pending']
