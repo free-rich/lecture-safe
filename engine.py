@@ -9,6 +9,7 @@ from editing import apply_ranges, kept_duration, analyze as analyze_tail_media
 import smart_compression as smart
 from scratch import workspace
 import pathfit
+import spill
 from publication import publish
 from queue_runtime import QueueRuntime
 import copy
@@ -444,7 +445,8 @@ class Engine(QueueRuntime):
                 duration = length; sample = [start,length]
             out = pathfit.make_dirs(out)
             jid = uuid.uuid4().hex[:12]
-            target=allocate(out,stem_for(resolved[0],name_template,name_index,'미리보기' if sample else '병합' if len(rows)>1 else '압축',selected['extension']),[Path(k['output']) for k in self.jobs],extension=selected['extension'])
+            stem=stem_for(resolved[0],name_template,name_index,'미리보기' if sample else '병합' if len(rows)>1 else '압축',selected['extension'])
+            target=allocate(out,stem,[Path(k['output']) for k in self.jobs],extension=selected['extension'])
             j = {'id':jid,'input_root':str(inp),'sources':rows,'output':str(target),'encoder':encoder,'audio_mode':audio_mode,'bitrate':bitrate,'crf':crf,'approved':approved,'normalization':normalization,'expected':expected,'sample':sample,'duration':duration,'status':'pending','created':time.time(),'environment_id':self.environment['id'],'gpu_index':self.gpu_index(gpu_index) if encoder.endswith('_nvenc') else None,'storage_id':storage_id(output)}
             if schedule_origin is not None:j['schedule_origin']=json.loads(json.dumps(schedule_origin))
             j.update(strategy=strategy,smart_quality=smart_quality)
@@ -454,10 +456,23 @@ class Engine(QueueRuntime):
             j['execution_parallelism']=self.max_parallel
             j['estimate_at_enqueue']=time_estimate(j,self.time_history)
             if j['estimate_at_enqueue']['known']:j['estimated_total_seconds']=j['estimate_at_enqueue']['total_seconds']
-            space = self.check_space(j)
-            device = out.stat().st_dev
-            reserved = sum(self.estimate_bytes(k) for k in self.jobs if k['status'] in ('pending','interrupted','encoding','validating') and pathfit.device_of(Path(k['output']).parent) == device)
-            if space['free'] < space['reserved_estimate'] + reserved: raise ValueError('동일 디스크의 전체 대기열을 위한 저장공간이 부족합니다.')
+            try:
+                space = self._space_for(j, out)
+            except ValueError as full:
+                if sample or '공간' not in str(full): raise
+                space = None
+                for alt in spill.by_free_space(spill.alternates(out, getattr(self,'spill_drives',spill.DEFAULT_DRIVES))):
+                    try:
+                        alt_out = pathfit.make_dirs(alt)
+                        j['output'] = str(allocate(alt_out, stem, [Path(k['output']) for k in self.jobs], extension=selected['extension']))
+                        space = self._space_for(j, alt_out)
+                    except (ValueError, OSError):
+                        continue
+                    j['spilled_from'] = str(out); out = alt_out
+                    break
+                if space is None:
+                    j['output'] = str(target)
+                    raise full
             j['space_estimate'] = space
             j['log'] = str(self.root/(jid+'.log'))
             self.remember_output(out)
@@ -483,6 +498,14 @@ class Engine(QueueRuntime):
         if selected['kind']=='crf': return factor*max(64*1024**2,int(sum(r['size'] for r in j['sources']) * (j['duration']/sum(r['duration'] for r in j['sources'])) * 2))
         audio = sum(float(s.get('bit_rate') or 256000) for s in j['sources'][0]['streams'] if s['codec_type']=='audio')
         return factor*max(int(j['duration']*(j['bitrate']*1000+audio)/8*1.3), int(sum(r['size'] for r in j['sources'])*j['duration']/sum(r['duration'] for r in j['sources'])*2))
+
+    def _space_for(self, j, out):
+        """Free-space check for one job and for the queue already reserved on the same disk."""
+        space = self.check_space(j)
+        device = Path(out).stat().st_dev
+        reserved = sum(self.estimate_bytes(k) for k in self.jobs if k['status'] in ('pending','interrupted','encoding','validating') and pathfit.device_of(Path(k['output']).parent) == device)
+        if space['free'] < space['reserved_estimate'] + reserved: raise ValueError('동일 디스크의 전체 대기열을 위한 저장공간이 부족합니다.')
+        return space
 
     def check_space(self,j):
         free = shutil.disk_usage(pathfit.fit_existing(Path(j['output']).parent)).free

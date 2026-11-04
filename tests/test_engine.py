@@ -204,6 +204,21 @@ class Safety(unittest.TestCase):
     def test_space_guard(self):
         with patch('engine.shutil.disk_usage',return_value=type('Space',(),{'free':1})()):
             with self.assertRaisesRegex(ValueError,'공간 부족'): self.add()
+    def test_full_output_drive_spills_to_most_free_alternate(self):
+        alt_small=self.area/'H'/'out'; alt_big=self.area/'J'/'out'
+        real=self.e.check_space
+        def fake(j):
+            if Path(j['output']).is_relative_to(self.out): raise ValueError('공간 부족: 예상 9 GiB / 여유 0 GiB')
+            return real(j)
+        with patch.object(self.e,'check_space',side_effect=fake),patch('engine.spill.alternates',return_value=[alt_small,alt_big]),patch('engine.spill.free_bytes',side_effect=lambda p:5 if 'H' in Path(p).parts[-3:] else 99):
+            j=self.add()
+        self.assertTrue(Path(j['output']).is_relative_to(alt_big))
+        self.assertEqual(j['spilled_from'],str(self.out))
+    def test_spill_fails_when_no_alternate_has_room(self):
+        alt=self.area/'H'/'out'
+        with patch.object(self.e,'check_space',side_effect=ValueError('공간 부족: x')),patch('engine.spill.alternates',return_value=[alt]):
+            with self.assertRaisesRegex(ValueError,'공간 부족'):self.add()
+        self.assertEqual(self.e.jobs,[])
     def test_source_modified_rejected(self):
         c=self.source/'change.mkv'; shutil.copy(self.a,c)
         try:
