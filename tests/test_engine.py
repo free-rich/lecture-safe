@@ -219,6 +219,12 @@ class Safety(unittest.TestCase):
         with patch.object(self.e,'check_space',side_effect=ValueError('공간 부족: x')),patch('engine.spill.alternates',return_value=[alt]):
             with self.assertRaisesRegex(ValueError,'공간 부족'):self.add()
         self.assertEqual(self.e.jobs,[])
+    def test_removed_output_folder_is_recreated_before_start(self):
+        j=self.add()
+        shutil.rmtree(self.out)
+        self.run_jobs()
+        self.assertEqual(j['status'],'done',j.get('error'))
+        self.assertTrue(Path(j['output']).exists())
     def test_source_modified_rejected(self):
         c=self.source/'change.mkv'; shutil.copy(self.a,c)
         try:

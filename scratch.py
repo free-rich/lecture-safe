@@ -45,6 +45,8 @@ def cleanup(directory, job, log):
 @contextmanager
 def workspace(job, log):
     # Unique per attempt: never adopt/delete a pre-existing output or legacy folder.
+    # The output folder can disappear after queueing (cleanup, rename); recreate only that empty folder, never touch sources.
+    Path(job['output']).parent.mkdir(parents=True, exist_ok=True)
     directory = Path(tempfile.mkdtemp(prefix='.ls-temp-' + job['id'] + '-', dir=Path(job['output']).parent))
     try:
         yield directory

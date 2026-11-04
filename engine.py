@@ -692,6 +692,7 @@ class Engine(QueueRuntime):
                 for r in j['sources']:r['path']=str(pathfit.fit_existing(r['path']))
                 for r in j['sources']:
                     if fingerprint(r['path']) != {k:r[k] for k in ('size','mtime_ns')}: raise ValueError('분석 이후 원본이 변경되었습니다. 다시 분석하세요.')
+                pathfit.make_dirs(Path(j['output']).parent)  # output folder may have been removed after queueing; recreate only the empty folder
                 if Path(pathfit.fit_existing(j['output'])).exists(): raise ValueError('출력 파일이 이미 존재합니다. 덮어쓰지 않습니다.')
                 if Path(pathfit.fit_existing(part)).exists(): Path(pathfit.fit_existing(part)).unlink() # only this app-owned partial, never sources
                 self.check_space(j)

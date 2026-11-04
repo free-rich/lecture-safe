@@ -62,3 +62,14 @@ class ScratchTests(unittest.TestCase):
             finally:
                 if handle is not None:api.CloseHandle(handle)
             directory.rmdir()
+
+
+class MissingOutputFolder(unittest.TestCase):
+    def test_workspace_recreates_missing_output_folder(self):
+        import tempfile
+        from pathlib import Path
+        from scratch import workspace
+        with tempfile.TemporaryDirectory() as base:
+            job = {'id': 'abc', 'output': str(Path(base) / 'gone' / 'sub' / 'x.mkv')}
+            with workspace(job, Path(base) / 'log.txt') as directory:
+                self.assertTrue(directory.is_dir())
