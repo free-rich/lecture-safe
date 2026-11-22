@@ -2,7 +2,7 @@ import unittest
 from codec_presets import SPECS,spec,settings,video_options,profiles
 class CodecOptions(unittest.TestCase):
     def test_defaults_and_platform(self):
-        self.assertEqual(settings('libx264')['crf'],23)
+        self.assertEqual(settings('libx264')['crf'],24);self.assertEqual(settings('libx264')['preset'],'veryfast')
         self.assertEqual(settings('libaom-av1')['crf'],32)
         self.assertEqual(spec('prores_videotoolbox_sw')['extension'],'mov')
         p=profiles(list(SPECS),'win32');self.assertFalse(p['h264_videotoolbox']['available']);self.assertTrue(p['h264_nvenc']['available'])

@@ -10,7 +10,7 @@ SPECS={
  'prores_videotoolbox':entry('Apple VT ProRes 하드웨어','prores','prores',platform='darwin'),
  'prores_videotoolbox_sw':entry('Apple VT ProRes 소프트웨어','prores','prores',platform='darwin',ffmpeg='prores_videotoolbox'),
  'libx265':entry('HEVC / x265 소프트웨어','hevc','crf',preset='medium'),
- 'libx264':entry('H.264 / x264 소프트웨어','h264','crf',crf=23,preset='medium'),
+ 'libx264':entry('H.264 / x264 소프트웨어','h264','crf',crf=24,preset='veryfast'),  # Mac default (manual, mono AAC): 2h42m lecture 704MB -> 406MB
  'libaom-av1':entry('AOM AV1 소프트웨어','av1','crf',crf=32,preset='6'),
  'libsvtav1':entry('SVT-AV1 소프트웨어','av1','crf',crf=32,preset='8'),
  'prores_ks':entry('ProRes 소프트웨어 (FFmpeg)','prores','prores'),
